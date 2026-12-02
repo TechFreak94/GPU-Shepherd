@@ -215,6 +215,8 @@ blocker() {
         echo "Only GRUB (Debian, Ubuntu) and grubby (Fedora, RHEL) boot setups can be changed from here. Follow gpu-unlock's README to set it up by hand."
     elif secure_boot; then
         echo "Secure Boot is on: gpu-unlock's module would have to be signed with a key you enroll at the machine's screen. Follow gpu-unlock's README to do it by hand, or turn Secure Boot off."
+    elif grep -qs 'gpu_shepherd\.nvdriver=1' "$T/proc/cmdline" "$T/etc/default/grub.d/99-gpu-shepherd-nvdriver.cfg"; then
+        echo "The community driver (nvdriver) is on. Turn it off and reboot first: the two have not been tried together."
     elif grep -q 'gpu_unlock\.targets' "$GRUB_DEFAULT_FILE" 2>/dev/null; then
         echo "/etc/default/grub already sets gpu_unlock.targets by hand. Remove it there (and run update-grub) to let GPU Shepherd manage it."
     fi

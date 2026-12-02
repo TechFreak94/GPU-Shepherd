@@ -14,7 +14,7 @@ Layout of the data directory (SHEPHERD_DATA_DIR):
                                checks, drives it mounted, folder moves (budget, tuning, image_updates,
                                drives, moves)
     trash/                     deleted instances and app data, until restored or emptied (trash.py)
-    update/, gpu-unlock/, tailscale/   files shared with update.sh and gpu-unlock.sh on the host
+    update/, gpu-unlock/, nvdriver/, tailscale/   files shared with update.sh, gpu-unlock.sh and nvdriver.sh on the host
 
 Everything the UI saves lands in these files, so they can be backed up, diffed and kept in
 git. They can also be edited by hand; the app re-reads them on every request.

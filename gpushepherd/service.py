@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import (app_updates, auth, host as host_mod, budget, downloads, drives, gpu as gpu_mod, image_updates,
                instance_templates as tpl, logins, model_library, moves, pictures as pics, storage, tuning, updates)
-from . import gpu_unlock, hf_models, tailscale
+from . import gpu_unlock, hf_models, nvdriver, tailscale
 from .config import (AutoAlias, AutoRule, Catalog, CatalogModel, ConfigError, Instance, Settings, Store,
                      VolumeMap, friendly_errors)
 from .connectors import comfyui, instance_url, llamaswap, openwebui
@@ -2282,6 +2282,48 @@ class Shepherd:
                 "set": (f"Saving: {len(cards or [])} card(s) unlocked from the next boot. Reboot to apply it." if cards
                         else "Saving: no card unlocked from the next boot. Reboot to put the cards back to normal."),
                 "uninstall": "Removing gpu-unlock. Reboot afterwards to put the cards back to normal."}[action]
+
+    # ------------------------------------------------------------------ community driver (nvdriver.sh on the host)
+    def nvdriver_status(self) -> nvdriver.NvdriverStatus:
+        st = nvdriver.status(self.store.root)
+        if not st.repo:
+            st.repo = updates.status(self.store.root).repo
+        return st
+
+    def request_nvdriver(self, action: str) -> str:
+        """Experimental: install nvdriver (a community replacement for NVIDIA's kernel driver), use it
+        or NVIDIA's own driver from the next boot, or remove it. The host does the work (nvdriver.sh)."""
+        if action not in nvdriver.ACTIONS:
+            raise Problem("unknown action")
+        st = self.nvdriver_status()
+        if not st.service:
+            raise Problem(f"The dashboard can't reach nvdriver.sh on the server yet. Turn on dashboard updates, or on the "
+                          f"server run: {st.command} --install-service", "warn", 409)
+        if st.busy:
+            raise Problem("nvdriver is already being changed; wait for it to finish.", "warn", 409)
+        if action in ("install", "on") and st.blocker:
+            raise Problem(st.blocker, "warn", 409)
+        if action == "on":
+            if not st.built:
+                raise Problem("Install nvdriver first." if not st.installed else
+                              f"nvdriver was built for kernel {st.built_kernel}, and the server now runs {st.kernel}: "
+                              "install it again.", "warn", 409)
+            if st.configured:
+                raise Problem("nvdriver is already set for the next boot.", "info", 409)
+        if action == "off" and not st.configured:
+            raise Problem("The next boot already uses NVIDIA's own driver.", "info", 409)
+        if action == "uninstall":
+            if not st.installed and not st.configured:
+                raise Problem("nvdriver is not installed.", "info", 409)
+            if st.active:
+                raise Problem("The server runs nvdriver right now. Turn it off and reboot first, then remove it.", "warn", 409)
+        nvdriver.request(self.store.root, action)
+        log.info("nvdriver: %s requested", action)
+        return {"check": "Checking this machine…",
+                "install": "Installing nvdriver (the first build installs Rust and can take a while)…",
+                "on": "Saving: nvdriver from the next boot. Reboot to switch.",
+                "off": "Saving: NVIDIA's own driver from the next boot.",
+                "uninstall": "Removing nvdriver…"}[action]
 
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_status(self, refresh: bool = False) -> tailscale.TailscaleStatus:

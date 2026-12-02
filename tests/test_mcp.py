@@ -105,7 +105,7 @@ def test_every_tool_reaches_a_real_endpoint(stack):
         assert any(r.matches(scope)[0] == Match.FULL for r in app.router.routes), (tool.name, method, path)
         assert tool.read_only == (method == "GET"), tool.name
         assert method != "DELETE", tool.name
-        for kept_out in ("password", "token", "power", "tailscale", "gpu-unlock", "trash", "storage/", "moves",
+        for kept_out in ("password", "token", "power", "tailscale", "gpu-unlock", "nvdriver", "trash", "storage/", "moves",
                          "credentials", "branch", "settings"):
             assert kept_out not in path, (tool.name, path)
 

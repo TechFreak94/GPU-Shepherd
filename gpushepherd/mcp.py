@@ -8,8 +8,8 @@ app.py's Guard checks the API token as for any other API request.
 
 The tools are a stable contract: their names and inputs only ever gain optional fields, and
 TOOLS_VERSION goes up when tools are added. Some things are left out on purpose and stay in the
-dashboard: passwords and the API token, reboot and shutdown, remote access, tensor unlock,
-deleting instances, files or trash, and moving storage.
+dashboard: passwords and the API token, reboot and shutdown, remote access, tensor unlock, the
+community driver, deleting instances, files or trash, and moving storage.
 
 The Claude Code plugin that uses it is in agent-plugin/ (see its README).
 """

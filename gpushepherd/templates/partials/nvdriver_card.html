@@ -1,0 +1,65 @@
+{# Settings > Experimental > Community driver, refreshed in place. n = nvdriver.NvdriverStatus #}
+<div class="row"><strong>Community NVIDIA driver <span class="tag warn">Experimental</span></strong>
+  {% if n.installed %}<span class="pill {{ 'on' if n.state == 'on' }}">{{ {"on": "On", "armed": "Set for the next boot", "trying": "Checking this boot", "off": "Off"}.get(n.state, n.state) }}</span>{% endif %}</div>
+<p class="small" style="margin-top:6px"><a href="{{ nvdriver_url }}" target="_blank" rel="noopener">nvdriver</a> is a community-built,
+  open-source replacement for NVIDIA's kernel driver. CUDA, nvidia-smi and your apps stay the same. It lifts some limits NVIDIA puts on
+  GeForce cards, such as copies straight between two cards, which can help a model split across GPUs a little.
+  It is <strong>very new and mostly tested on Tesla V100 cards, not GeForce</strong>: a driver that goes wrong can leave the server
+  without GPUs or make it hang until you reboot. It needs NVIDIA's driver {{ n.nvidia_needed or "580.178.04" }}, and switching
+  drivers needs a reboot. It isn't made by NVIDIA or GPU Shepherd: use it at your own risk.</p>
+
+{% if not n.service %}
+<p class="small">To manage it from here, turn on dashboard updates, or on the server run:
+  <span class="mono">{{ n.command }} --install-service</span></p>
+{% else %}
+{% if n.busy %}<p class="small busy-t">{{ n.message or "Waiting for the server…" }}</p>
+{% elif n.stuck %}<p class="small bad">The last change has been quiet for hours; see the log.</p>
+{% elif n.run == "failed" %}<p class="small bad">{{ n.message }}</p>
+{% elif n.message and n.run == "done" %}<p class="small">{{ n.message }}</p>{% endif %}
+{% if n.note and n.note != n.message %}<p class="small {{ 'bad' if 'turned off' in n.note and n.state == 'off' }}">{{ n.note }}</p>{% endif %}
+{% if n.blocker %}<p class="small warn-text">{{ n.blocker }}</p>{% endif %}
+{% if n.outdated %}<p class="small warn-text">nvdriver was built for kernel {{ n.built_kernel }}, and the server now runs {{ n.kernel }}.
+  Install it again to use it.</p>{% endif %}
+
+{% if n.cards %}
+<table class="small">
+  <thead><tr><th scope="col">Card</th><th scope="col">Driver now</th><th scope="col">After reboot</th></tr></thead>
+  <tbody>
+  {% for c in n.cards %}
+    <tr>
+      <td>{{ c.name or "NVIDIA card" }} <span class="mono muted">{{ c.pci }}</span></td>
+      <td>{% if c.on_nvdriver %}<span class="on">nvdriver</span>{% elif c.driver == "nvidia" %}NVIDIA{% elif c.driver %}{{ c.driver }}{% else %}<span class="bad">None</span>{% endif %}</td>
+      <td>{{ "nvdriver" if n.configured else "NVIDIA" }}{% if n.reboot_needed %} <span class="tag accent">reboot</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% elif n.checked %}<p class="small muted">No NVIDIA cards found.</p>
+{% endif %}
+
+{% if n.reboot_needed %}
+<p class="small"><strong>Reboot the server to switch drivers</strong> (for example <span class="mono">sudo reboot</span>). Running apps
+  stop during the reboot.</p>
+{% endif %}
+{% if n.installed and (n.configured or n.state != "off") %}
+<p class="small muted">If a boot hangs: switch the machine off and on, open <em>Advanced options</em> in the boot menu and pick
+  <em>recovery mode</em>. That boot uses NVIDIA's driver and turns nvdriver off. A first boot that doesn't stay up for 10 minutes
+  goes back to NVIDIA's driver by itself, and one that loses a GPU does from the next boot.</p>
+{% endif %}
+
+<div class="actions">
+  <button hx-post="/ui/nvdriver/check" hx-target="#nvdriver" {% if n.busy %}disabled{% endif %} title="List this machine's cards and whether nvdriver can be used here; changes nothing">Check this machine</button>
+  {% if not n.built %}
+  <button class="primary" hx-post="/ui/nvdriver/install" hx-target="#nvdriver" {% if n.busy or n.blocker %}disabled{% endif %}
+          hx-confirm="Install nvdriver ({{ n.version }}) on the server? It installs Rust and the build tools, then builds a kernel module (this can take a while). Nothing changes until you turn it on and reboot.">{{ "Install again…" if n.installed else "Install…" }}</button>
+  {% elif not n.configured %}
+  <button class="primary" hx-post="/ui/nvdriver/on" hx-target="#nvdriver" {% if n.busy or n.blocker %}disabled{% endif %}
+          hx-confirm="Use nvdriver instead of NVIDIA's driver from the next boot? Nothing changes until you reboot the server.">Use from the next boot…</button>
+  {% endif %}
+  {% if n.configured %}<button hx-post="/ui/nvdriver/off" hx-target="#nvdriver" {% if n.busy %}disabled{% endif %}
+          hx-confirm="Go back to NVIDIA's own driver from the next boot?">Back to NVIDIA's driver</button>{% endif %}
+  {% if n.installed %}<button class="danger" hx-post="/ui/nvdriver/uninstall" hx-target="#nvdriver" {% if n.busy or n.active %}disabled title="Turn it off and reboot first"{% endif %}
+          hx-confirm="Remove nvdriver from the server?">Remove…</button>{% endif %}
+  <button hx-get="/ui/nvdriver/log" hx-target="#modal-body">Log</button>
+</div>
+{% endif %}

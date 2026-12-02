@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, api, auth, buildinfo, changelog, credits, drain, drives, first_run, gpu as gpu_mod, gpu_unlock, host as host_mod, image_updates, instance_templates as tpl, logins, mcp, model_library, moves, tailscale, updates
+from . import __version__, api, auth, buildinfo, changelog, credits, drain, drives, first_run, gpu as gpu_mod, gpu_unlock, host as host_mod, image_updates, instance_templates as tpl, logins, mcp, model_library, moves, nvdriver, tailscale, updates
 from .backend import Backend, BackendError, DockerBackend, FakeBackend
 from .config import (AutoAlias, Catalog, CatalogModel, ConfigError, DrainPolicy, GpuPolicy, Instance, OffloadRule, Store,
                      gpu_label, gpu_vendor,
@@ -325,7 +325,12 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         except Exception:  # noqa: BLE001 - the GPU tiles show without the badge
             log.exception("could not read the gpu-unlock status")
             unlock = {}
-        gpus = [{"gpu": g, "unlock": unlock.get(g.index),
+        try:
+            nvd = nvdriver.badges(nvdriver.status(store.root), {g.index: g.bus_id for g in snap.gpus})
+        except Exception:  # noqa: BLE001 - the GPU tiles show without the badge
+            log.exception("could not read the nvdriver status")
+            nvd = {}
+        gpus = [{"gpu": g, "unlock": unlock.get(g.index), "nvdriver": nvd.get(g.index, ""),
                  "users": [(i, snap.instances[i].name) for i, a in snap.allocations.items()
                            if g.index in a and i in snap.instances]} for g in snap.gpus]
         mem_rows.sort(key=lambda r: -r["value"])
@@ -1195,6 +1200,31 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             return problem(err)
         return toast(unlock_card_page(request), msg)
 
+    # ------------------------------------------------------------------ community driver (nvdriver.sh on the host)
+    def nvdriver_card_page(request: Request) -> Response:
+        return page(request, "partials/nvdriver_card.html", n=svc.nvdriver_status(), nvdriver_url=nvdriver.URL)
+
+    @app.get("/ui/nvdriver/card", response_class=HTMLResponse)
+    def nvdriver_card(request: Request):
+        return nvdriver_card_page(request)
+
+    @app.get("/ui/nvdriver/log", response_class=HTMLResponse)
+    def nvdriver_log(request: Request):
+        n = svc.nvdriver_status()
+        return page(request, "partials/logs.html", title="nvdriver log", refresh="/ui/nvdriver/log" if n.busy else "",
+                    text=nvdriver.log_text(store.root) or "Nothing yet: the server writes here once a change starts.")
+
+    @app.post("/ui/nvdriver/{action}")
+    @threaded
+    def nvdriver_request(request: Request, action: str):
+        if action not in nvdriver.ACTIONS:
+            return PlainTextResponse("unknown action", status_code=400)
+        try:
+            msg = svc.request_nvdriver(action)
+        except Problem as err:
+            return problem(err)
+        return toast(nvdriver_card_page(request), msg)
+
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_card_page(request: Request, refresh: bool = False) -> Response:
         return page(request, "partials/tailscale_card.html", ts=svc.tailscale_status(refresh), ts_url=tailscale.URL,
@@ -1233,6 +1263,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                     host_data_dir=str(engine.host_data_dir), initial=auth.initial_password_file(store).exists(),
                     error="", u=updates.status(store.root), api_token=auth.api_token(store),
                     image_checked=svc.image_checked(), hf_checked=svc.hf_checked(), x=svc.unlock_status(), unlock_url=gpu_unlock.URL,
+                    n=svc.nvdriver_status(), nvdriver_url=nvdriver.URL,
                     ts=svc.tailscale_status(refresh=True), ts_url=tailscale.URL, ts_admin=tailscale.ADMIN_DNS,
                     here=request.url.hostname or "")
 
