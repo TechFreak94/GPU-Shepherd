@@ -674,7 +674,8 @@ save_recovery() {
         rm -f "$SAVED_IMAGE_FILE"
     fi
     stamp="$(date -u +%Y%m%d-%H%M%S)-$(g rev-parse --short HEAD)"
-    if (cd "$DATA_DIR" && tar -czf "$BACKUPS/settings-$stamp.tar.gz" --ignore-failed-read \
+    # umask: the backup holds app passwords and keys, so it is never readable by others, even briefly
+    if (umask 077; cd "$DATA_DIR" && tar -czf "$BACKUPS/settings-$stamp.tar.gz" --ignore-failed-read \
             settings.yaml instances catalogs 2>/dev/null); then
         chmod 600 "$BACKUPS/settings-$stamp.tar.gz"
         echo "$BACKUPS/settings-$stamp.tar.gz" >"$STATE_DIR/last-backup"

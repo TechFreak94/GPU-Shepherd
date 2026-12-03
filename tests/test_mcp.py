@@ -180,3 +180,12 @@ def test_priority_order_can_be_read_and_set(stack):
     assert [r["id"] for r in out["order"]] == flipped
     assert len({r["priority"] for r in out["order"]}) == len(ids)          # never a tie
     assert call(client, "set_priority_order", order=["nope"])[1]
+
+
+def test_install_cant_pick_folders_and_answers_hide_secrets(stack):
+    app, client = stack
+    answer, error = call(client, "install_app", key="comfyui", answers={"models_dir": "/"})
+    assert error and "dashboard" in json.dumps(answer)
+    shown = mcp.hide_secrets({"env": {"HF_TOKEN": "hf_x", "WEBUI_SECRET_KEY": "k", "PORT": "8080", "API_KEY": ""}})
+    assert shown["env"]["PORT"] == "8080" and shown["env"]["API_KEY"] == ""
+    assert "hf_x" not in json.dumps(shown) and "\"k\"" not in json.dumps(shown)

@@ -6,16 +6,19 @@ before every change, and a start that would stop or move other apps always shows
 
 It has two parts:
 
-- **An MCP server built into GPU Shepherd** at `/api/v1/mcp`. It uses the same API token as the
-  [JSON API](../docs/api.md) and does exactly what the matching endpoints do. Any agent that speaks
+- **An MCP server built into GPU Shepherd** at `/api/v1/mcp`. It takes an agent token (or the
+  [JSON API](../docs/api.md)'s token) and does exactly what the matching endpoints do. Any agent that speaks
   MCP can use it.
 - **A Claude Code plugin** (this folder): connects Claude Code to that server and adds a skill
   ([skills/gpu-shepherd/SKILL.md](skills/gpu-shepherd/SKILL.md)) that explains how GPU Shepherd works
   and the safety rules. Other agents can be given the same file as instructions.
 
-You need the dashboard's address (as you open it in a browser) and its API token, from
-**Settings › Automation**. Whoever has the token can do what the admin can, so keep it
-like a password. Across the internet, use an HTTPS address (for example Tailscale's, under
+You need the dashboard's address (as you open it in a browser) and a token. Use an **agent
+token**: under **Settings › Automation**, *Make an agent token* (or on the server
+`sudo docker exec gpu-shepherd gpu-shepherd token --agent`). It works only for the MCP server, so an
+agent can't reach passwords, folders or the rest of the API with it, and it is shown only once. The
+API token works too, but whoever has that one can do everything the admin can. Keep either like a
+password. Across the internet, use an HTTPS address (for example Tailscale's, under
 **Settings › Remote access**) so the token isn't sent in the clear.
 
 ## Claude Code

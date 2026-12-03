@@ -43,9 +43,20 @@
     <span class="mono">gpu-shepherd</span> command (on the server: <span class="mono">sudo docker exec gpu-shepherd gpu-shepherd status</span>)
     or the JSON API at <span class="mono">/api/v1</span>. Both use this secret token, sent as <span class="mono">Authorization: Bearer &lt;token&gt;</span>.
     The command on the server reads it from the data folder by itself. Whoever has it can change everything here, like the admin login.</p>
-  <details><summary>Show the API token</summary><p class="mono small" style="word-break:break-all">{{ api_token }}</p></details>
-  <div class="actions"><button type="button" hx-post="/settings/api-token"
+  <div id="api-token-value"></div>
+  <div class="actions"><button type="button" hx-post="/settings/api-token/show" hx-target="#api-token-value">Show the API token</button>
+    <button type="button" hx-post="/settings/api-token"
     hx-confirm="Make a new API token? Scripts using the old one stop working until you give them the new one.">Make a new token</button></div>
+  <h4 style="margin-bottom:.3em">Token for an AI agent</h4>
+  <p class="small" style="margin-top:0">For an AI agent that looks after GPU Shepherd through its MCP server (see the agent plugin). It works only there:
+    it can look around, start and stop apps, install apps and add models, but not change passwords, folders, power, remote access or
+    which branch updates come from, and it can't use the rest of the API. Safer to hand to an agent than the API token.
+    {% if agent_token %}An agent token is set.{% else %}None is set.{% endif %}</p>
+  <div id="agent-token-value"></div>
+  <div class="actions"><button type="button" hx-post="/settings/agent-token" hx-target="#agent-token-value"
+    {% if agent_token %}hx-confirm="Make a new agent token? An agent using the old one stops getting in until you give it the new one."{% endif %}>{% if agent_token %}Make a new agent token{% else %}Make an agent token{% endif %}</button>
+    {% if agent_token %}<button type="button" hx-post="/settings/agent-token/remove"
+    hx-confirm="Remove the agent token? Agents using it stop getting in.">Remove it</button>{% endif %}</div>
 </div>
 
 <h3>Remote access</h3>

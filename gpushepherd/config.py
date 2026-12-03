@@ -497,9 +497,19 @@ class Store:
 
     def tighten(self) -> int:
         """Run at startup: make the instance files (and their .prev copies) written by older
-        versions readable by their owner only, as new ones are. They hold passwords, tokens and API
+        versions, and GPU Shepherd's own folders, readable by their owner only, as new ones are. They hold passwords, tokens and API
         keys in their environment. Returns how many were changed."""
         changed = 0
+        # GPU Shepherd's own folders: owner-only too, so other accounts on the host can't look in
+        # (appdata/ and the models folder stay as they are: their owner may use them by hand)
+        for sub in ("instances", "catalogs", "generated", "state", "trash"):
+            folder = self.root / sub
+            try:
+                if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mode & 0o077:
+                    os.chmod(folder, 0o700)
+                    changed += 1
+            except OSError:
+                pass
         for path in (self.root / "instances").glob("*.yaml*"):
             try:
                 if path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o077:

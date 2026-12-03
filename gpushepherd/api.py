@@ -605,6 +605,16 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     def new_token():
         return {"message": "New API token made. The old one no longer works.", "token": auth.new_api_token(store)}
 
+    @r.post("/api/v1/agent-token")
+    def new_agent_token():
+        """A token for an AI agent that works only for the MCP server (shown once; only its hash is kept)."""
+        return {"message": "New agent token made; it works only at /api/v1/mcp. An earlier one no longer works.",
+                "token": auth.new_agent_token(store)}
+
+    @r.delete("/api/v1/agent-token")
+    def remove_agent_token():
+        return {"message": "Agent token removed." if auth.remove_agent_token(store) else "There was no agent token."}
+
     # ------------------------------------------------------------------ updates
     @r.get("/api/v1/updates")
     def get_updates():

@@ -840,6 +840,11 @@ def cmd_token(args, c: Client | None) -> int:
     from . import auth
     from .config import Store
     store = Store(args.data_dir)
+    if args.agent:
+        print(auth.new_agent_token(store))
+        print("An AI agent's token: it works only for the MCP server at /api/v1/mcp. It can't be shown again; "
+              "an earlier agent token no longer works.", file=sys.stderr)
+        return 0
     token = auth.new_api_token(store) if args.new else auth.api_token(store)
     print(token)
     if args.new:
@@ -1005,6 +1010,8 @@ def add_commands(sub) -> None:
     p.add_argument("--limit", type=int, default=5, help="how many versions (default 5)")
     p = sub.add_parser("token", help="print the API token (on the server; reads the data folder)")
     p.add_argument("--new", action="store_true", help="make a new one; the old one stops working")
+    p.add_argument("--agent", action="store_true",
+                   help="make a token for an AI agent instead: it works only for the MCP server (/api/v1/mcp)")
 
 
 def run(args) -> int:

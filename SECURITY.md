@@ -42,7 +42,9 @@ Knowing the design helps decide what is and isn't a vulnerability.
   login and the htmx header; a strict Content-Security-Policy forbids inline scripts. The initial
   password is printed once and kept in `INITIAL_PASSWORD.txt` until it is changed.
 - **API and command line.** `/api/v1` needs the API token (in the data folder, mode 600) for every
-  change. Anyone holding it has the same power as the admin login.
+  change. Anyone holding it has the same power as the admin login. An AI agent can get its own
+  agent token instead (Settings > Automation), which only the MCP server at `/api/v1/mcp` accepts
+  and of which only a hash is kept.
 - **Helper containers.** A few jobs run in short-lived helper containers, some privileged: model
   downloads (`curl`), moving a folder to another disk, and looking at and mounting attached
   drives (`drives.py`, which only mounts drives that already hold data and never formats or writes

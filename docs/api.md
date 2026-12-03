@@ -137,6 +137,8 @@ For instances of kind `llama-swap`.
 | `PATCH /api/v1/settings` | Change `bind_address`, `network`, `trash_days`, `image_check_hours` and/or `hf_suggestions` (suggest models trending on Hugging Face) (the others are YAML only). |
 | `POST /api/v1/settings/password` | `{"current": "...", "new": "..."}` (10+ characters). |
 | `POST /api/v1/token` | Make a new API token and answer it as `token`; the one used for this request stops working. |
+| `POST /api/v1/agent-token` | Make a token for an AI agent and answer it as `token` (shown once; only its hash is kept). It works only for the MCP server at `/api/v1/mcp`; an earlier one stops working. |
+| `DELETE /api/v1/agent-token` | Remove the agent token. |
 
 The theme is not here: it is saved per browser.
 
