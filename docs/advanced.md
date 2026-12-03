@@ -14,7 +14,7 @@ gpu.mode=elastic`, `gpu-shepherd models set <server> <model> ctx_size=65536` and
 - [Instances](#instances): basics, GPUs, network and storage, command, behaviour, before stopping
 - [Model servers](#model-servers): models, model behaviour, GPU and system RAM, suggested models,
   auto tags, server settings
-- [Settings](#settings), including [Tensor unlock](#tensor-unlock) (experimental)
+- [Settings](#settings), including [Tensor unlock](#tensor-unlock) and the [Community NVIDIA driver](#community-nvidia-driver) (both experimental)
 - [Storage and trash](#storage-and-trash)
 - [What App Center apps fill in](#what-app-center-apps-fill-in)
 
@@ -335,7 +335,8 @@ Saved in `settings.yaml` (mode 600, it holds the password hash).
 | Publish ports on | `bind_address` | `0.0.0.0` = your whole network, `127.0.0.1` = this machine only. |
 | Docker network | `network` | The network every instance joins. |
 | Theme | - | System (follows your device), Light or Dark. Saved per browser in a `theme` cookie, not in `settings.yaml`. The theme button at the top of every page cycles through them. |
-| API token | - | For the [JSON API](api.md) and the `gpu-shepherd` commands. Kept in the `api-token` file in the data folder (mode 600), not in `settings.yaml`. *Make a new token* replaces it. |
+| API token | - | For the [JSON API](api.md) and the `gpu-shepherd` commands. Kept in the `api-token` file in the data folder (mode 600), not in `settings.yaml`; the page shows it only when you press *Show*. *Make a new token* replaces it. |
+| Agent token | - | A token for an AI agent that works only for the [MCP server](../agent-plugin/README.md), not the rest of the API. Settings > Automation, *Make an agent token*; it is shown once and only its hash is kept (`agent-token.sha256`). *Remove* turns it off. |
 | Look for new app versions every | `image_check_hours` | Hours between checks of the registries for newer releases of the apps' images, 12 by default; `0` = only when you press *Check now*. See [App image updates](#app-image-updates). |
 | Mount new drives automatically | `auto_mount_drives` | On by default (always off on WSL2). A drive that is attached while GPU Shepherd runs and already holds data is mounted for you (see [Other disks](#other-disks)). |
 | Suggest models from Hugging Face | `hf_suggestions` | On by default. Once a day, adds trending GGUF models that fit this machine to the [suggested models](#suggested-models). Under *Suggested models*, with *Check now*. |
@@ -373,6 +374,28 @@ and token speed doesn't change.
   [dashboard updates](updates.md); otherwise it shows the command to run. It can also be installed with
   `sudo ./gpu-unlock.sh --install-service`. The same actions are in the [JSON API](api.md#tensor-unlock)
   and [`gpu-unlock.sh`](cli.md#gpu-unlocksh).
+
+### Community NVIDIA driver
+
+Settings > Experimental. [nvdriver](https://github.com/QuixiAI/nvdriver) is a community-built, open-source
+replacement for NVIDIA's kernel driver. CUDA, `nvidia-smi` and your apps stay the same. It lifts some
+limits NVIDIA puts on GeForce cards, such as copies straight between two cards.
+
+- **Risks:** it is very new and mostly tested on Tesla V100 cards, not GeForce. A driver that goes wrong
+  can leave the server without GPUs or make it hang. It works only with NVIDIA's driver 580.178.04, builds
+  a kernel module (and installs Rust and the build tools to do it) and adds an option to the boot line.
+  It isn't made by NVIDIA or GPU Shepherd: use it at your own risk. It can't be used together with
+  [Tensor unlock](#tensor-unlock).
+- **Reboot:** *Install* builds it but changes nothing. *Use from the next boot* and *Back to NVIDIA's
+  driver* apply at the next reboot. The card table shows each card's driver now and after the reboot, and
+  the GPU tiles get a badge.
+- **Rolling back:** *Back to NVIDIA's driver* and reboot, or *Remove*. If a boot hangs, pick *recovery
+  mode* under *Advanced options* in the boot menu: that boot uses NVIDIA's driver and turns nvdriver off.
+  A first boot that doesn't stay up for 10 minutes, loses a GPU, or can't load nvdriver goes back to
+  NVIDIA's driver by itself.
+- **Host service:** like Tensor unlock, it needs the small service that comes with
+  [dashboard updates](updates.md); otherwise the page shows the command to run. The same actions are in the
+  [JSON API](api.md#community-nvidia-driver) and [`nvdriver.sh`](cli.md#nvdriversh).
 
 ## Storage and trash
 

@@ -5,6 +5,7 @@ Everything GPU Shepherd does from the command line. Run the scripts from the fol
 - [`install.sh`](#installsh): install, or re-run to fill in what is missing
 - [`update.sh`](#updatesh): update, roll back, restore settings, dashboard updates
 - [`gpu-unlock.sh`](#gpu-unlocksh): the experimental tensor unlock
+- [`nvdriver.sh`](#nvdriversh): the experimental community NVIDIA driver
 - [`gpu-shepherd`](#gpu-shepherd): the app itself, and [commands](#commands) for everything the dashboard does
 - [`download-models.sh`](#download-modelssh): a preset's model files
 - [Environment variables](#environment-variables)
@@ -137,6 +138,34 @@ boot entries, so GRUB's recovery mode boots without it and turns it off. The fir
 has 10 minutes to show every chosen card unlocked and every GPU in `nvidia-smi`; if it doesn't, the
 unlock turns itself off for the next boots. Exit status: 0 done, 1 an error.
 
+## nvdriver.sh
+
+Experimental. Installs [nvdriver](https://github.com/QuixiAI/nvdriver), a community replacement for
+NVIDIA's kernel driver. The same thing is in the dashboard under Settings > Experimental (see
+[Community NVIDIA driver](advanced.md#community-nvidia-driver)); this is the script behind it. Switching
+drivers takes effect at the next reboot.
+
+```bash
+sudo ./nvdriver.sh --check      # what this machine has; changes nothing
+sudo ./nvdriver.sh --install    # build the pinned version (not used yet)
+sudo ./nvdriver.sh --on         # use it from the next boot
+sudo ./nvdriver.sh --off        # NVIDIA's own driver from the next boot (the rollback)
+```
+
+| Option | What it does |
+|---|---|
+| `--check` | Shows the cards, what is installed and what the next boot uses. Changes nothing. |
+| `--install` | Builds and installs a fixed, reviewed version of nvdriver for the running kernel. |
+| `--on`, `--off` | Use nvdriver, or NVIDIA's driver, from the next boot. |
+| `--uninstall` | `--off`, then removes what `--install` added. |
+| `--install-service`, `--remove-service` | Install or remove the small systemd service the dashboard uses to ask for these. Dashboard updates install it too. |
+| `-q`, `--quiet`, `-h`, `--help` | Print less; show the options. |
+
+It needs NVIDIA's driver 580.178.04 and refuses Secure Boot, WSL, and a machine with gpu-unlock turned on.
+The option goes only on the normal boot entries, so GRUB's recovery mode boots with NVIDIA's driver and
+turns nvdriver off; the first boot has 10 minutes to show every card on nvdriver, otherwise it turns
+itself off. Exit status: 0 done, 1 an error.
+
 ## gpu-shepherd
 
 The app itself. Without a command it runs the web UI; with one it manages the GPU Shepherd that is
@@ -216,7 +245,7 @@ theme is the one exception: it is a choice saved in each browser.
 | `jobs skip N`, `jobs cancel N` | While a change waits for running work: stop without waiting longer, or call it off. | Stop now / Cancel change |
 | `settings`, `settings set KEY=VALUE...` | Show settings, or set `bind_address`, `network`, `trash_days`, `image_check_hours` and `hf_suggestions` (`true` or `false`). | Settings › Containers, App updates, Suggested models; Storage › Trash |
 | `password` | Change the admin password (asks for the current and the new one). | Settings › Password |
-| `token` | Print the API token. `--new` makes a new one; the old one stops working. Reads the data folder, so it works without the app running. | Settings › Automation |
+| `token` | Print the API token. `--new` makes a new one; the old one stops working. `--agent` makes a token for an AI agent instead, which works only for the MCP server (shown once). Reads the data folder, so it works without the app running. | Settings › Automation |
 | `update` | Running version, and whether an update is waiting. | Version number |
 | `update check`, `update install` | Ask the update service to check, or to update (asks first; `-y` doesn't). Needs [dashboard updates](#updating-from-the-dashboard); otherwise run `update.sh` on the host. | Check for updates / Update |
 | `update log` | The log of the last check or update. | Update log |

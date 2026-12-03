@@ -1,0 +1,5 @@
+{# A token shown on a button press (Settings > Automation); the answer is never cached #}
+{% if kind == "agent" %}
+<p class="small"><strong>Copy it now:</strong> GPU Shepherd keeps only a fingerprint of it, so it can't show it again. Lost it? Make a new one.</p>
+{% endif %}
+<p class="mono small" style="word-break:break-all">{{ token }}</p>

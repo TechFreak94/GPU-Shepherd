@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, api, auth, buildinfo, changelog, credits, drain, drives, first_run, gpu as gpu_mod, gpu_unlock, host as host_mod, image_updates, instance_templates as tpl, logins, mcp, model_library, moves, tailscale, updates
+from . import __version__, api, auth, buildinfo, changelog, credits, drain, drives, first_run, gpu as gpu_mod, gpu_unlock, host as host_mod, image_updates, instance_templates as tpl, logins, mcp, model_library, moves, nvdriver, tailscale, updates
 from .backend import Backend, BackendError, DockerBackend, FakeBackend
 from .config import (AutoAlias, Catalog, CatalogModel, ConfigError, DrainPolicy, GpuPolicy, Instance, OffloadRule, Store,
                      gpu_label, gpu_vendor,
@@ -35,6 +35,7 @@ log = logging.getLogger("gpushepherd")
 HERE = Path(__file__).parent
 PUBLIC = ("/login", "/static/", "/healthz")
 API = "/api/"
+MCP_PATH = "/api/v1/mcp"     # the one place an AI agent's token works (auth.check_agent_token)
 THEMES = ("light", "dark")  # no cookie = follow the system
 
 
@@ -114,8 +115,9 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         log.error("%s", lost)
         notices.append(lost)
     if generated:
-        log.warning("First start: log in as '%s' with password '%s' (also in %s). Change it under Settings.",
-                    store.settings().admin_user, generated, auth.initial_password_file(store))
+        # the password itself stays out of the log: Docker keeps logs, and log viewers show them
+        log.warning("First start: log in as '%s' with the password in %s (sudo cat it on the server). "
+                    "Change it under Settings.", store.settings().admin_user, auth.initial_password_file(store))
     preset = None
     if not demo:
         try:                               # the published image's first start (first_run.py)
@@ -129,6 +131,8 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
 
     app = FastAPI(title="GPU Shepherd", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.engine, app.state.jobs, app.state.demo = store, engine, jobs, demo
+    # what the MCP server's own calls to the API carry (mcp.py): never leaves this process
+    app.state.mcp_key = secrets.token_urlsafe(32)
     app.state.loading: dict[str, set[str]] = {}
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     build = buildinfo.load()
@@ -162,7 +166,12 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             if path.startswith(API):
                 # scripts and the gpu-shepherd command: the API token; a logged-in browser may read
                 bearer = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-                if not auth.check_api_token(store, bearer) and not (
+                if auth.check_agent_token(store, bearer):
+                    # an AI agent's token: only the MCP server, whose tools are a fixed, safe set
+                    if not (path == MCP_PATH and request.method == "POST"):
+                        return JSONResponse({"error": f"the agent token only works for the MCP server at {MCP_PATH}"},
+                                            status_code=403)
+                elif not auth.check_api_token(store, bearer) and not auth.same(bearer, app.state.mcp_key) and not (
                         request.method == "GET" and session_user(request)):
                     return JSONResponse({"error": "log in, or send the API token as 'Authorization: Bearer <token>'"},
                                         status_code=401)
@@ -325,7 +334,12 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         except Exception:  # noqa: BLE001 - the GPU tiles show without the badge
             log.exception("could not read the gpu-unlock status")
             unlock = {}
-        gpus = [{"gpu": g, "unlock": unlock.get(g.index),
+        try:
+            nvd = nvdriver.badges(nvdriver.status(store.root), {g.index: g.bus_id for g in snap.gpus})
+        except Exception:  # noqa: BLE001 - the GPU tiles show without the badge
+            log.exception("could not read the nvdriver status")
+            nvd = {}
+        gpus = [{"gpu": g, "unlock": unlock.get(g.index), "nvdriver": nvd.get(g.index, ""),
                  "users": [(i, snap.instances[i].name) for i, a in snap.allocations.items()
                            if g.index in a and i in snap.instances]} for g in snap.gpus]
         mem_rows.sort(key=lambda r: -r["value"])
@@ -438,20 +452,32 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             return page(request, "login.html", status=429, first_run=first_run,
                         error=f"Too many wrong logins. Try again in {mins} minute{'s' if mins != 1 else ''}.")
 
-        def check() -> bool:      # scrypt takes a moment: off the event loop, so the dashboard keeps answering
+        def check() -> str | None:   # scrypt takes a moment: off the event loop, so the dashboard keeps answering
+            """The password as it matched, or None."""
+            if auth.verify_password(password, s.password_hash):
+                return password
             # Copying the password out of a terminal easily picks up a space or line break at either end.
-            return auth.verify_password(password, s.password_hash) or (
-                password != password.strip() and auth.verify_password(password.strip(), s.password_hash))
-        ok = await run_in_threadpool(check)
+            if password != password.strip() and auth.verify_password(password.strip(), s.password_hash):
+                return password.strip()
+            return None
+        matched = await run_in_threadpool(check)
+        ok = matched is not None
         known = auth.same(user.strip(), s.admin_user)
         if known and ok:
             log.info("login: '%s' logged in from %s", s.admin_user, client)
             limiter.passed(client)
+            if auth.needs_rehash(s.password_hash):
+                # made with the weaker settings of an older version: keep it as hash_password does today
+                # (the login stamp follows the hash, so other browsers log in once more)
+                s.password_hash = await run_in_threadpool(auth.hash_password, matched)
+                store.save_settings(s)
+                log.info("login: stored the password with today's hashing settings")
             request.session.clear()
             request.session.update(user=s.admin_user, stamp=auth.session_stamp(s))
             return RedirectResponse("/?login=1", status_code=303)
         limiter.failed(client)
-        log.warning("login: rejected from %s (%s)", client, "wrong password" if known else f"unknown user {user[:80]!r}")
+        # what was typed as the user name stays out of the log: it is sometimes the password
+        log.warning("login: rejected from %s (%s)", client, "wrong password" if known else "unknown user name")
         return page(request, "login.html", status=401, error="Wrong user name or password.", first_run=first_run)
 
     @app.post("/logout")
@@ -1195,6 +1221,31 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             return problem(err)
         return toast(unlock_card_page(request), msg)
 
+    # ------------------------------------------------------------------ community driver (nvdriver.sh on the host)
+    def nvdriver_card_page(request: Request) -> Response:
+        return page(request, "partials/nvdriver_card.html", n=svc.nvdriver_status(), nvdriver_url=nvdriver.URL)
+
+    @app.get("/ui/nvdriver/card", response_class=HTMLResponse)
+    def nvdriver_card(request: Request):
+        return nvdriver_card_page(request)
+
+    @app.get("/ui/nvdriver/log", response_class=HTMLResponse)
+    def nvdriver_log(request: Request):
+        n = svc.nvdriver_status()
+        return page(request, "partials/logs.html", title="nvdriver log", refresh="/ui/nvdriver/log" if n.busy else "",
+                    text=nvdriver.log_text(store.root) or "Nothing yet: the server writes here once a change starts.")
+
+    @app.post("/ui/nvdriver/{action}")
+    @threaded
+    def nvdriver_request(request: Request, action: str):
+        if action not in nvdriver.ACTIONS:
+            return PlainTextResponse("unknown action", status_code=400)
+        try:
+            msg = svc.request_nvdriver(action)
+        except Problem as err:
+            return problem(err)
+        return toast(nvdriver_card_page(request), msg)
+
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_card_page(request: Request, refresh: bool = False) -> Response:
         return page(request, "partials/tailscale_card.html", ts=svc.tailscale_status(refresh), ts_url=tailscale.URL,
@@ -1231,8 +1282,9 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     def settings_page(request: Request):
         return page(request, "settings.html", s=store.settings(), docker=backend.ping(), data_dir=str(store.root),
                     host_data_dir=str(engine.host_data_dir), initial=auth.initial_password_file(store).exists(),
-                    error="", u=updates.status(store.root), api_token=auth.api_token(store),
+                    error="", u=updates.status(store.root), agent_token=auth.has_agent_token(store),
                     image_checked=svc.image_checked(), hf_checked=svc.hf_checked(), x=svc.unlock_status(), unlock_url=gpu_unlock.URL,
+                    n=svc.nvdriver_status(), nvdriver_url=nvdriver.URL,
                     ts=svc.tailscale_status(refresh=True), ts_url=tailscale.URL, ts_admin=tailscale.ADMIN_DNS,
                     here=request.url.hostname or "")
 
@@ -1257,6 +1309,29 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         except Problem as err:
             return problem(err)
         return Response(status_code=204, headers={"HX-Redirect": with_msg("/settings", msg)})
+
+    def token_shown(request: Request, **ctx) -> HTMLResponse:
+        """A token in the Settings page, fetched on a button press so it is not in every page load
+        (or the browser's cache)."""
+        resp = page(request, "partials/token.html", **ctx)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/settings/api-token/show", response_class=HTMLResponse)
+    def api_token_show(request: Request):
+        return token_shown(request, token=auth.api_token(store), kind="api")
+
+    @app.post("/settings/agent-token", response_class=HTMLResponse)
+    def agent_token_new(request: Request):
+        token = auth.new_agent_token(store)
+        log.info("agent token made from the dashboard")
+        return token_shown(request, token=token, kind="agent")
+
+    @app.post("/settings/agent-token/remove")
+    def agent_token_remove():
+        auth.remove_agent_token(store)
+        log.info("agent token removed from the dashboard")
+        return Response(status_code=204, headers={"HX-Redirect": with_msg("/settings", "Agent token removed. Agents using it no longer get in.")})
 
     @app.post("/settings/api-token")
     def api_token_new():

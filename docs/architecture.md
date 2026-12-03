@@ -35,9 +35,10 @@ AI agent ── MCP ─> mcp.py (/api/v1/mcp) ─ in-process ─> api.py        
                       ├─ host.py       host CPU and memory from /proc
                       ├─ logins.py     apps' accounts: read them, scripts that set a new password (pure)
                       ├─ credits.py    open-source projects and licenses for the Credits dialog
-                      ├─ auth.py       scrypt password hashing, first-run password, API token
+                      ├─ auth.py       scrypt password hashing, first-run password, API token, agent token (hash only)
                       ├─ updates.py    update status, steps and requests, shared with update.sh on the host
                       ├─ gpu_unlock.py experimental tensor unlock: status and requests, shared with gpu-unlock.sh on the host
+                      ├─ nvdriver.py   experimental community NVIDIA driver: status and requests, shared with nvdriver.sh on the host
                       └─ changelog.py  reads CHANGELOG.md, compares versions
 ```
 
@@ -115,8 +116,9 @@ polls while a check or update runs, so it shows each step and carries on across 
 is reported on the dashboard as "the update service isn't running".
 
 The experimental tensor unlock works the same way with `gpu-unlock.sh` and `<data dir>/gpu-unlock/`
-(`status.json`, `request`, `log.txt`; `gpu_unlock.py` is the app's side). Its own path unit is installed
-with the update units, and `update.sh` refreshes it on every update. The script keeps its safety state
+(`status.json`, `request`, `log.txt`; `gpu_unlock.py` is the app's side), and the community NVIDIA driver
+with `nvdriver.sh` and `<data dir>/nvdriver/` (`nvdriver.py`). Each has its own path unit, installed
+with the update units and refreshed by `update.sh` on every update. The scripts keep their safety state
 (the 10-minute first-boot check and the automatic turn-off) on the host, outside the data folder.
 
 Recovery: before an update, `update.sh` tags the running image `gpu-shepherd:previous` and tars

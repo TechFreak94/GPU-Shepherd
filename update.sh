@@ -262,6 +262,12 @@ unlock_service() {
     bash "$HERE/gpu-unlock.sh" --install-service --quiet || warn "could not set up the gpu-unlock service (Settings > Experimental)"
 }
 
+# The same for the (experimental) community driver setting, nvdriver.sh.
+nvdriver_service() {
+    [ -f "$HERE/nvdriver.sh" ] && service_enabled || return 0
+    bash "$HERE/nvdriver.sh" --install-service --quiet || warn "could not set up the nvdriver service (Settings > Experimental)"
+}
+
 version_at() {   # version_at REF: the version number in gpushepherd/__init__.py at that commit
     { g show "$1:gpushepherd/__init__.py" 2>/dev/null || true; } | sed -n 's/^__version__ = "\(.*\)"$/\1/p' | head -n 1
 }
@@ -467,6 +473,7 @@ EOF
     [ "$UNITS_CHANGED" -eq 0 ] || reload_units
     systemctl enable --no-reload --now "$UNIT.path" "$UNIT-check.timer" >/dev/null
     unlock_service
+    nvdriver_service
     say "Dashboard updates are on: GPU Shepherd checks for updates daily, and Settings > Updates"
     echo "    (or the notice on the dashboard) can check now or update. Turn it off with:"
     echo "      sudo $HERE/update.sh --disable-dashboard-updates"
@@ -667,7 +674,8 @@ save_recovery() {
         rm -f "$SAVED_IMAGE_FILE"
     fi
     stamp="$(date -u +%Y%m%d-%H%M%S)-$(g rev-parse --short HEAD)"
-    if (cd "$DATA_DIR" && tar -czf "$BACKUPS/settings-$stamp.tar.gz" --ignore-failed-read \
+    # umask: the backup holds app passwords and keys, so it is never readable by others, even briefly
+    if (umask 077; cd "$DATA_DIR" && tar -czf "$BACKUPS/settings-$stamp.tar.gz" --ignore-failed-read \
             settings.yaml instances catalogs 2>/dev/null); then
         chmod 600 "$BACKUPS/settings-$stamp.tar.gz"
         echo "$BACKUPS/settings-$stamp.tar.gz" >"$STATE_DIR/last-backup"
@@ -787,6 +795,7 @@ rebuild() {   # rebuild OLD_COMMIT: rebuild and restart GPU Shepherd, then wait 
     # Before the rebuild, so that if it ever has to reload systemd, the new container isn't the one
     # that loses its GPUs.
     unlock_service
+    nvdriver_service
     say "Rebuilding and restarting GPU Shepherd (your instances keep running)"
     # A failed build leaves the old container running; a new one that doesn't answer is replaced
     # by the old one again. Either way the clone goes back to the old code too.

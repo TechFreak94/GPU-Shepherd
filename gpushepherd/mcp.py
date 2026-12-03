@@ -6,16 +6,22 @@ sessions, no event stream). Each tool is a fixed call to the JSON API (api.py), 
 with the caller's own `Authorization` header, so a tool does exactly what the endpoint does and
 app.py's Guard checks the API token as for any other API request.
 
+An AI agent can be given its own token (auth.new_agent_token) that works only here, not on the rest
+of the API, so leaving tools out is a real limit for it. The tools' own calls carry a key that never
+leaves the process (app.state.mcp_key), install_app can't pick folders, and instance answers hide
+passwords, tokens and keys in the environment.
+
 The tools are a stable contract: their names and inputs only ever gain optional fields, and
 TOOLS_VERSION goes up when tools are added. Some things are left out on purpose and stay in the
-dashboard: passwords and the API token, reboot and shutdown, remote access, tensor unlock,
-deleting instances, files or trash, and moving storage.
+dashboard: passwords and the API token, reboot and shutdown, remote access, tensor unlock, the
+community driver, deleting instances, files or trash, and moving storage.
 
 The Claude Code plugin that uses it is in agent-plugin/ (see its README).
 """
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import quote
@@ -92,6 +98,30 @@ def tail_logs(answer: Any, args: dict) -> Any:
     return answer
 
 
+SECRET_NAME = re.compile(r"PASS|TOKEN|SECRET|KEY|CREDS|AUTH", re.I)
+FOLDER_ANSWERS = ("models_dir", "appdata_dir")      # chosen in the dashboard only: any host folder could be mounted
+
+
+def hide_secrets(answer: Any, args: dict | None = None) -> Any:
+    """An instance (or a list of them) with the values of secret-looking environment variables hidden."""
+    if isinstance(answer, list):
+        return [hide_secrets(a) for a in answer]
+    if isinstance(answer, dict) and isinstance(answer.get("env"), dict):
+        answer = answer | {"env": {k: "(hidden: see the dashboard)" if SECRET_NAME.search(k) and v else v
+                                   for k, v in answer["env"].items()}}
+    return answer
+
+
+def install(a: dict) -> tuple:
+    answers = a.get("answers") or {}
+    if not isinstance(answers, dict):
+        raise ValueError("answers must be an object")
+    picked = [k for k in FOLDER_ANSWERS if k in answers]
+    if picked:
+        raise ValueError(f"{', '.join(picked)} can only be chosen in the dashboard; leave it out to use the default")
+    return "POST", f"{API}/apps/{seg(a['key'])}/install", answers
+
+
 def get(path: str) -> Callable[[dict], tuple]:
     return lambda a: ("GET", path.format(**{k: seg(v) for k, v in a.items() if isinstance(v, str)}), None)
 
@@ -108,9 +138,9 @@ TOOLS: list[Tool] = [
          obj({}), get(f"{API}/state"), read_only=True),
     Tool("list_instances", "List instances",
          "Every instance (app) with its settings and state: running, status, GPUs, container, restart_needed.",
-         obj({}), get(f"{API}/instances"), read_only=True),
+         obj({}), get(f"{API}/instances"), read_only=True, shape=hide_secrets),
     Tool("get_instance", "Show one instance", "One instance's settings and state.",
-         obj({"id": ID}, ("id",)), get(f"{API}/instances/{{id}}"), read_only=True),
+         obj({"id": ID}, ("id",)), get(f"{API}/instances/{{id}}"), read_only=True, shape=hide_secrets),
     Tool("get_logs", "Read an instance's log", "The last lines of an instance's container log.",
          obj({"id": ID, "lines": {"type": "integer", "minimum": 1, "maximum": 5000, "default": LOG_LINES,
                                   "description": "How many of the last lines to show."}}, ("id",)),
@@ -184,7 +214,7 @@ TOOLS: list[Tool] = [
          obj({"key": {"type": "string", "description": "App key from list_apps."},
               "answers": {"type": "object", "description": "Install answers that differ from the defaults."}},
              ("key",)),
-         lambda a: ("POST", f"{API}/apps/{seg(a['key'])}/install", a.get("answers") or {})),
+         install),
     Tool("add_suggested_model", "Add a suggested model",
          "Add a suggested model to a model server with its makers' settings, downloading it in the background.",
          obj({"id": ID, "key": {"type": "string", "description": "Suggestion key from list_suggested_models."}},
@@ -247,7 +277,9 @@ async def call_tool(request: Request, name: str, args: dict) -> dict:
         method, path, body = tool.call(args)
     except (ValueError, TypeError, KeyError) as err:
         return text_result(f"invalid arguments: {err}", True)
-    headers = {"Authorization": request.headers.get("Authorization", "")}
+    # the caller was let in by its own token; the tool's call carries the process's own key, so an
+    # agent token (which works only at /api/v1/mcp) still reaches the endpoints its tools use
+    headers = {"Authorization": f"Bearer {request.app.state.mcp_key}"}
     transport = httpx.ASGITransport(app=request.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://gpu-shepherd", timeout=600) as client:
         resp = await client.request(method, path, headers=headers, json=body)

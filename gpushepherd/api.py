@@ -605,6 +605,16 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     def new_token():
         return {"message": "New API token made. The old one no longer works.", "token": auth.new_api_token(store)}
 
+    @r.post("/api/v1/agent-token")
+    def new_agent_token():
+        """A token for an AI agent that works only for the MCP server (shown once; only its hash is kept)."""
+        return {"message": "New agent token made; it works only at /api/v1/mcp. An earlier one no longer works.",
+                "token": auth.new_agent_token(store)}
+
+    @r.delete("/api/v1/agent-token")
+    def remove_agent_token():
+        return {"message": "Agent token removed." if auth.remove_agent_token(store) else "There was no agent token."}
+
     # ------------------------------------------------------------------ updates
     @r.get("/api/v1/updates")
     def get_updates():
@@ -687,6 +697,23 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         if not isinstance(cards, list):
             return JSONResponse({"error": "cards must be a list of PCI addresses"}, status_code=400)
         return JSONResponse({"message": svc.request_unlock(action, [str(c) for c in cards])}, status_code=202)
+
+    @r.get("/api/v1/nvdriver")
+    def get_nvdriver():
+        """Experimental community driver (nvdriver on the host): installed, now and after the next reboot."""
+        x = svc.nvdriver_status()
+        return {"installed": x.installed, "built": x.built, "built_kernel": x.built_kernel, "kernel": x.kernel,
+                "version": x.version, "nvidia_needed": x.nvidia_needed, "nvidia_version": x.nvidia_version,
+                "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
+                "service": x.service, "blocker": x.blocker, "now": x.active, "next_boot": x.configured,
+                "loaded": x.loaded, "reboot_needed": x.reboot_needed, "checked_at": x.checked_at, "command": x.command,
+                "cards": [{"pci": c.pci, "name": c.name, "driver": c.driver} for c in x.cards]}
+
+    @r.post("/api/v1/nvdriver/{action}")
+    @handle
+    def nvdriver_request(request: Request, action: str):
+        """check, install, on, off or uninstall. Switching drivers applies at the next reboot."""
+        return JSONResponse({"message": svc.request_nvdriver(action)}, status_code=202)
 
     @r.get("/api/v1/changelog")
     def get_changelog():
