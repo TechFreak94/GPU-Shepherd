@@ -60,7 +60,10 @@ Settings > Advanced Security (Code security):
   protection**.
 - The repository's [Dependabot config](../.github/dependabot.yml) opens weekly update pull
   requests for the Actions, Python and Docker dependencies against `testing`, so they ship with the
-  next promotion. Create the labels `dependencies` and `no release` first.
+  next promotion. Create the labels `dependencies` and `no release` first. Minor and patch updates
+  merge themselves once the checks pass; for that, turn on Settings > General > **Allow auto-merge**
+  and leave *Require branches to be up to date before merging* off in the `testing` ruleset (Dependabot
+  only rebases a pull request when it conflicts, so an out-of-date one would wait forever).
 - Optional: CodeQL code scanning for Python.
 
 ## Packages and releases

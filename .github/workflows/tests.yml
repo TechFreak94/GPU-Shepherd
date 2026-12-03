@@ -17,6 +17,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      # the hash-locked versions the image installs first, so a broken requirements.txt (such as a
+      # Dependabot bump that misses a matching package) fails here before it can merge
+      - run: pip install --require-hashes -r requirements.txt
       - run: pip install -e ".[dev]"
       - run: pytest -q
 
