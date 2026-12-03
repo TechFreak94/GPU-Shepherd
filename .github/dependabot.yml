@@ -1,6 +1,8 @@
 # Weekly update pull requests, opened against the testing branch like every other change (they reach
 # main with the next promotion). Minor and patch bumps come as one grouped pull request per ecosystem;
 # major bumps still come one by one, since they can break things and need a closer look.
+# Minor and patch pull requests merge themselves once the checks pass (workflows/dependabot-automerge.yml).
+# Dependabot reads this file from the default branch (main), so changes here apply after a promotion.
 # Security updates always target the default branch (main).
 # Create the labels "dependencies" and "no release" once (Issues > Labels).
 version: 2
