@@ -9,7 +9,7 @@ give the same messages.
 - [Conventions](#conventions)
 - [State](#state), [Instances](#instances), [Priority](#priority), [Changes (jobs)](#changes-jobs),
   [App Center](#app-center), [Model servers](#model-servers), [Settings](#settings),
-  [Storage and trash](#storage-and-trash), [App updates](#app-updates), [Tensor unlock](#tensor-unlock),
+  [Storage and trash](#storage-and-trash), [App updates](#app-updates), [Tensor unlock](#tensor-unlock), [Community NVIDIA driver](#community-nvidia-driver),
   [Updates](#updates)
 - [AI agents (MCP)](#ai-agents-mcp)
 - [Examples](#examples)
@@ -23,7 +23,7 @@ Authorization: Bearer gs-...
 ```
 
 The token is made on the first start and kept in the `api-token` file in the data folder (mode
-600). Find it under **Settings › Automation**, or with
+600). Find it under **Settings › Automation** (press *Show*), or with
 `sudo docker exec gpu-shepherd gpu-shepherd token`. *Make a new token* there (or `token --new`)
 replaces it; the old one stops working at once.
 
@@ -201,6 +201,16 @@ dashboard updates (`service` below). Every change applies at the next reboot.
 | `POST /api/v1/gpu-unlock/check` | List this machine's cards and which ones are supported. Changes nothing (`202`). |
 | `POST /api/v1/gpu-unlock/install`, `.../uninstall` | Build and install gpu-unlock (no card is unlocked yet), or turn it off and remove it (`202`). |
 | `POST /api/v1/gpu-unlock/set` | `{"cards": ["0000:01:00.0"]}`: unlock these cards from the next boot; `[]` unlocks none (`202`). |
+
+## Community NVIDIA driver
+
+Experimental; see [Community NVIDIA driver](advanced.md#community-nvidia-driver). Same host service and
+reboot rule as tensor unlock. Not part of the MCP server.
+
+| Request | What it does |
+|---|---|
+| `GET /api/v1/nvdriver` | `installed`, `built` (for the running kernel), `built_kernel`, `kernel`, `version` (the one that gets installed), `nvidia_needed` and `nvidia_version` (NVIDIA's driver it needs, and the one this machine has), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker`, `now` (this boot uses it), `next_boot`, `loaded`, `reboot_needed`, `checked_at`, `command` and the `cards`: `pci`, `name`, `driver` (`nvidia`, `nvidia_rs` or empty). |
+| `POST /api/v1/nvdriver/{action}` | `check` (changes nothing), `install` (build it; not used yet), `on` (use it from the next boot), `off` (NVIDIA's driver from the next boot) or `uninstall` (`202`). |
 
 ## Updates
 

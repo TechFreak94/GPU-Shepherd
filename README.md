@@ -1,3 +1,5 @@
+<p align="center"><img src="gpushepherd/static/favicon.svg" alt="GPU Shepherd logo" width="96"></p>
+
 # GPU Shepherd
 
 A small web dashboard that runs your self-hosted AI containers and **shares the GPUs between them
@@ -56,7 +58,8 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   how much of a model sits in system RAM, and so on).
 - **Machine overview**: CPU, RAM and every GPU at a glance, with how much each instance uses.
   An experimental **tensor unlock** (Settings) can speed up image generation on GeForce RTX cards by
-  30-55%; see [Tensor unlock](docs/advanced.md#tensor-unlock).
+  30-55%; see [Tensor unlock](docs/advanced.md#tensor-unlock). Another experimental setting can swap in
+  the community [NVIDIA driver](docs/advanced.md#community-nvidia-driver).
 - **GPU policies** per instance:
   - *Fixed* - always these GPUs (e.g. ComfyUI on GPU 0).
   - *Elastic* - at least N GPUs, grows into every free GPU, shrinks when something else needs one
@@ -385,6 +388,7 @@ in the suggested models.
   generated/<id>/        files rendered for containers - do not edit
   appdata/<app>/         each app's own data
   api-token              the token for the API and commands             (mode 600)
+  agent-token.sha256     hash of the AI agent token, if you made one    (mode 600)
   state/                 what GPU Shepherd measured and decided (model memory, tuning, moves...)
   trash/                 deleted instances and files, until restored or emptied
   update/                update status, log and settings backups
@@ -401,7 +405,7 @@ To report a vulnerability, use GitHub's private reporting, not a public issue: s
 [SECURITY.md](SECURITY.md).
 
 GPU Shepherd controls Docker through its socket, which is root-equivalent on the host. It has a
-login (scrypt-hashed password, `SameSite=strict` session cookie), refuses state-changing requests
+login (scrypt-hashed password, `SameSite=strict` session cookie, a separate limited token for AI agents), refuses state-changing requests
 that don't come from its own pages, and sends a strict Content-Security-Policy. Still: keep it on
 a trusted network or behind a VPN/reverse proxy with authentication. Do not expose it to the
 internet. The apps it starts (ComfyUI, for one) may have no login of their own.

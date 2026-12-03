@@ -5,6 +5,7 @@ Everything GPU Shepherd does from the command line. Run the scripts from the fol
 - [`install.sh`](#installsh): install, or re-run to fill in what is missing
 - [`update.sh`](#updatesh): update, roll back, restore settings, dashboard updates
 - [`gpu-unlock.sh`](#gpu-unlocksh): the experimental tensor unlock
+- [`nvdriver.sh`](#nvdriversh): the experimental community NVIDIA driver
 - [`gpu-shepherd`](#gpu-shepherd): the app itself, and [commands](#commands) for everything the dashboard does
 - [`download-models.sh`](#download-modelssh): a preset's model files
 - [Environment variables](#environment-variables)
@@ -136,6 +137,34 @@ It refuses Secure Boot, WSL and boot loaders or cards gpu-unlock doesn't support
 boot entries, so GRUB's recovery mode boots without it and turns it off. The first boot with a change
 has 10 minutes to show every chosen card unlocked and every GPU in `nvidia-smi`; if it doesn't, the
 unlock turns itself off for the next boots. Exit status: 0 done, 1 an error.
+
+## nvdriver.sh
+
+Experimental. Installs [nvdriver](https://github.com/QuixiAI/nvdriver), a community replacement for
+NVIDIA's kernel driver. The same thing is in the dashboard under Settings > Experimental (see
+[Community NVIDIA driver](advanced.md#community-nvidia-driver)); this is the script behind it. Switching
+drivers takes effect at the next reboot.
+
+```bash
+sudo ./nvdriver.sh --check      # what this machine has; changes nothing
+sudo ./nvdriver.sh --install    # build the pinned version (not used yet)
+sudo ./nvdriver.sh --on         # use it from the next boot
+sudo ./nvdriver.sh --off        # NVIDIA's own driver from the next boot (the rollback)
+```
+
+| Option | What it does |
+|---|---|
+| `--check` | Shows the cards, what is installed and what the next boot uses. Changes nothing. |
+| `--install` | Builds and installs a fixed, reviewed version of nvdriver for the running kernel. |
+| `--on`, `--off` | Use nvdriver, or NVIDIA's driver, from the next boot. |
+| `--uninstall` | `--off`, then removes what `--install` added. |
+| `--install-service`, `--remove-service` | Install or remove the small systemd service the dashboard uses to ask for these. Dashboard updates install it too. |
+| `-q`, `--quiet`, `-h`, `--help` | Print less; show the options. |
+
+It needs NVIDIA's driver 580.178.04 and refuses Secure Boot, WSL, and a machine with gpu-unlock turned on.
+The option goes only on the normal boot entries, so GRUB's recovery mode boots with NVIDIA's driver and
+turns nvdriver off; the first boot has 10 minutes to show every card on nvdriver, otherwise it turns
+itself off. Exit status: 0 done, 1 an error.
 
 ## gpu-shepherd
 

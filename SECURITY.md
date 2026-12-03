@@ -40,7 +40,8 @@ Knowing the design helps decide what is and isn't a vulnerability.
 - **Dashboard login.** One admin account; the password is stored scrypt-hashed in `settings.yaml`
   (mode 600). The session cookie is `SameSite=strict`; state-changing routes are `POST`, need a
   login and the htmx header; a strict Content-Security-Policy forbids inline scripts. The initial
-  password is printed once and kept in `INITIAL_PASSWORD.txt` until it is changed.
+  password is never written to the log: the installer shows it once, and `INITIAL_PASSWORD.txt` (mode 600)
+  keeps it until it is changed.
 - **API and command line.** `/api/v1` needs the API token (in the data folder, mode 600) for every
   change. Anyone holding it has the same power as the admin login. An AI agent can get its own
   agent token instead (Settings > Automation), which only the MCP server at `/api/v1/mcp` accepts
