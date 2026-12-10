@@ -20,6 +20,7 @@ This module is pure: callers pass in the GPUs' memory and the RAM size.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
 from .config import CatalogModel, OffloadRule
+
+log = logging.getLogger(__name__)
 
 HF = "https://huggingface.co"
 # how much bigger than its files a model is once loaded (context, buffers); as instance_templates
@@ -168,6 +171,22 @@ def _entry(e) -> Suggestion:
         draft=_file(repo, e["draft"]) if e.get("draft") else None, **kw)
 
 
+def _usable(entries) -> tuple[Suggestion, ...]:
+    """The entries whose settings make a catalogue entry. A list made by a newer version can hold a
+    value this one doesn't know (a new KV cache type, say): that model is left out, not offered
+    and then refused when it is picked."""
+    out = []
+    for s in entries:
+        try:
+            catalog_model(s, [])
+        except ValueError as err:          # pydantic's ValidationError is a ValueError
+            log.warning("Suggested model %s left out: its settings don't work in this version (%s)",
+                        s.key, str(err).splitlines()[0])
+            continue
+        out.append(s)
+    return tuple(out)
+
+
 def parse(data) -> SuggestedList:
     """A suggested_models.json, checked: every download is a .gguf file on Hugging Face. Raises
     ValueError for anything else, or for a list made for a newer version of GPU Shepherd."""
@@ -175,16 +194,12 @@ def parse(data) -> SuggestedList:
         raise ValueError("not a list of suggested models")
     if not isinstance(data.get("schema"), int) or not 1 <= data["schema"] <= SCHEMA:
         raise ValueError("the list is for another version of GPU Shepherd")
-    models = tuple(_entry(e) for e in data["models"])
-    retired = tuple(_entry(e) for e in data.get("retired") or [])
+    models = _usable(_entry(e) for e in data["models"])
+    retired = _usable(_entry(e) for e in data.get("retired") or [])
     keys = [s.key for s in models + retired]
     if not models or len(keys) != len(set(keys)):
         raise ValueError("empty list, or a key used twice")
     return SuggestedList(str(data.get("updated", "")), models, retired)
-
-
-BUNDLED = parse(json.loads(DATA.read_text(encoding="utf-8")))
-_current = BUNDLED
 
 
 def use(lst: SuggestedList) -> None:
@@ -389,3 +404,8 @@ def for_slot(slot: str, gpu_mem_gb: list[float], ram_gb: float) -> list[tuple[Su
     """Suggestions for an install-form slot, what runs best here first."""
     out = [(s, fit(s, gpu_mem_gb, ram_gb)) for s in suggestions() if slot in s.uses]
     return sorted(out, key=lambda x: x[1].rank)
+
+
+# read last: parse() builds each model's catalogue entry, so it needs everything above
+BUNDLED = parse(json.loads(DATA.read_text(encoding="utf-8")))
+_current = BUNDLED

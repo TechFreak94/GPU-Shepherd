@@ -26,6 +26,13 @@
   document.addEventListener("open-modal", openModal);
   document.addEventListener("close-modal", closeModal);
   document.addEventListener("htmx:afterSwap", (e) => { if (e.detail.target.id === "modal-body") openModal(); });
+  // the folder picker's drive list polls: once the dialog is closed it goes, so the polling stops
+  // ("close" doesn't bubble, hence the capture)
+  document.addEventListener("close", (e) => {
+    if (e.target.id !== "modal") return;
+    const pd = document.getElementById("pick-drives");
+    if (pd) pd.remove();
+  }, true);
   document.addEventListener("htmx:responseError", (e) => toast("Request failed (HTTP " + e.detail.xhr.status + ")", "error"));
   document.addEventListener("htmx:sendError", () => toast("GPU Shepherd is not reachable", "error"));
   // A tab nobody is looking at doesn't keep asking the server every few seconds: its timed
@@ -98,6 +105,14 @@
   document.addEventListener("click", (e) => {
     const t = e.target;
     if (t.closest("[data-close-modal]")) { closeModal(); return; }
+    const copy = t.closest("[data-copy]");
+    if (copy) {
+      e.preventDefault();
+      if (!navigator.clipboard) { toast("Copying needs a secure (https) page: select the text and copy it", "error"); return; }
+      navigator.clipboard.writeText(copy.dataset.copy).then(() => toast("Copied"),
+        () => toast("Could not copy: select the text and copy it", "error"));
+      return;
+    }
     const pick = t.closest("[data-pick-file]");
     if (pick) {
       e.preventDefault();

@@ -113,6 +113,21 @@ def _swap(text: str, old: str, new: str) -> str:
     return re.sub(rf"(?<![\d.]){re.escape(old)}(?![\d])", new, text, count=1)
 
 
+def _same_license(a: str, b: str) -> bool:
+    """"Apache-2.0" (the list's name) and "apache-2.0" (Hugging Face's tag) are the same license."""
+    def norm(x):
+        return re.sub(r"[^a-z0-9]", "", x.casefold())
+    return norm(a) == norm(b)
+
+
+def _license(have: str, tag: str) -> str:
+    """The new entry's license: the list's own name unless Hugging Face names a different one.
+    Its "other" (a custom license) says nothing about which, so the list's name stays."""
+    if not tag or tag.casefold() == "other" or (have and _same_license(have, tag)):
+        return have or tag
+    return tag
+
+
 def successor(entry: dict, found: dict, get=_get) -> tuple[dict | None, list[str]]:
     """The new entry for `found`, and notes for the reviewer (None when it has no matching file yet)."""
     repo, notes = found["repo"], []
@@ -122,14 +137,17 @@ def successor(entry: dict, found: dict, get=_get) -> tuple[dict | None, list[str
     parts = hf._groups(cand).get(q)
     if not parts:
         return None, [f"{repo} has no complete {q or 'matching'} file yet; checked again next time"]
-    new = {k: v for k, v in entry.items() if k not in ("files", "mmproj", "draft", "mtp")}
+    # MTP from a draft file is set again below if the new repository has one; MTP built into the
+    # model file (mtp without a draft) stays
+    drop = ("files", "mmproj", "draft", "mtp") if entry.get("draft") else ("files", "mmproj", "draft")
+    new = {k: v for k, v in entry.items() if k not in drop}
     old_v, new_v = found["old_version"], found["version"]
     new["key"] = _swap(entry["key"], old_v.lower(), new_v.lower())
     if new["key"] == entry["key"]:
         new["key"] = ml._slug(hf.base_name(repo))
     new["name"] = _swap(entry["name"], old_v, new_v)
     new["repo"] = repo
-    new["license"] = found["license"] or entry.get("license", "")
+    new["license"] = _license(entry.get("license", ""), found["license"])
     new["files"] = [{"path": f["path"], "gb": hf._gb(f["size"])} for f in parts]
     proj = hf._mmproj(cand)
     if proj:
@@ -141,13 +159,15 @@ def successor(entry: dict, found: dict, get=_get) -> tuple[dict | None, list[str
         new["draft"], new["mtp"] = {"path": draft["path"], "gb": hf._gb(draft["size"])}, entry.get("mtp", 2)
     elif entry.get("draft"):
         notes.append("no MTP draft file in the new repository: MTP is off")
+    elif entry.get("mtp"):
+        notes.append("MTP is kept on (built into the model file): check the new model still has MTP layers")
     if entry.get("layers"):
         n = layers(repo, parts[0]["path"], get)
         if n:
             new["layers"] = n
         else:
             notes.append(f"layer count not read; kept {entry['layers']}")
-    if new["license"] != entry.get("license"):
+    if entry.get("license") and new["license"] != entry["license"]:
         notes.append(f"license changed: {entry.get('license')} -> {new['license']}")
     notes.append("check the blurb, sampling and thinking settings against the model card")
     order = list(entry) + [k for k in new if k not in entry]
@@ -158,7 +178,9 @@ def update(doc: dict, get=_get) -> list[dict]:
     """Replace every model that has a newer version; returns what changed (for the summary)."""
     changes = []
     taken = {e["key"] for e in doc["models"] + doc.get("retired", [])}
-    repos = {e["repo"].lower() for e in doc["models"] + doc.get("retired", [])}
+    # repositories already in the list before this run: two entries that follow the same family
+    # (two quantizations of one model) both move to the new repository
+    repos = frozenset(e["repo"].lower() for e in doc["models"] + doc.get("retired", []))
     for i, entry in enumerate(list(doc["models"])):
         if not entry.get("follow"):
             continue
@@ -177,7 +199,6 @@ def update(doc: dict, get=_get) -> list[dict]:
             changes.append({"key": entry["key"], "error": f"key {new['key']} is already used"})
             continue
         taken.add(new["key"])
-        repos.add(found["repo"].lower())
         old = {k: v for k, v in entry.items() if k != "follow"}
         old["replaced_by"] = new["key"]
         doc["models"][i] = new

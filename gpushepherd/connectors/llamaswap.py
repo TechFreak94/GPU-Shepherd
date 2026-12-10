@@ -71,7 +71,7 @@ def render(catalog: Catalog, gpu_count: int, threads: int, devices: dict[str, li
             shares = m.tensor_split.split(",")
             if len(shares) >= gpu_count:     # one share per GPU it has now; the first ones when it has fewer
                 args += ["--tensor-split", ",".join(shares[p] for p in (own or range(gpu_count)))]
-        rule = m.offload_for(gpu_count)
+        rule = m.offload_for(used)          # the split for the GPUs it runs on, not all the server's
         if not gpu_count:                    # no GPU (it fell back to the CPU): everything in RAM
             args += ["--n-gpu-layers", "0"]
         elif rule and rule.gpu_layers is not None:

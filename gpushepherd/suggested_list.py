@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import model_library as ml
@@ -27,6 +28,7 @@ PATH = "gpushepherd/suggested_models.json"
 REFRESH_HOURS = 24
 RETRY_HOURS = 1
 MAX_BYTES = 1 << 20
+FUTURE_SLACK = 24 * 3600                  # how far ahead of the clock a list's date may be
 OWNER_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 
@@ -40,16 +42,32 @@ def url(github: str = "", branch: str = "") -> str:
 
 def _get(address: str) -> dict:
     import httpx
-    r = httpx.get(address, timeout=20, follow_redirects=True,
-                  headers={"User-Agent": "gpu-shepherd (suggested models)"})
-    r.raise_for_status()
-    if len(r.content) > MAX_BYTES:
-        raise ValueError("the list is too big")
-    return r.json()
+    with httpx.stream("GET", address, timeout=20, follow_redirects=True,
+                      headers={"User-Agent": "gpu-shepherd (suggested models)"}) as r:
+        r.raise_for_status()
+        body = bytearray()
+        for chunk in r.iter_bytes():           # stop reading as soon as it is too big
+            body += chunk
+            if len(body) > MAX_BYTES:
+                raise ValueError("the list is too big")
+    return json.loads(bytes(body))
 
 
-def newer(a: ml.SuggestedList, b: ml.SuggestedList) -> bool:
-    """Whether a is a newer list than b (ISO times compare as text)."""
+def _when(iso: str) -> float | None:
+    try:
+        d = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def newer(a: ml.SuggestedList, b: ml.SuggestedList, now: float | None = None) -> bool:
+    """Whether a is a newer list than b (ISO times compare as text). A list dated more than a day
+    ahead of this machine's clock (or not dated at all) never is: it would otherwise stay ahead of
+    every list released after it."""
+    when = _when(a.updated)
+    if when is None or when > (now or time.time()) + FUTURE_SLACK:
+        return False
     return a.updated > b.updated
 
 
@@ -84,7 +102,10 @@ class Lists:
 
     def due(self, now: float | None = None) -> bool:
         now = now or time.time()
-        return now - self.checked >= REFRESH_HOURS * 3600 and now - self.tried >= RETRY_HOURS * 3600
+        # a time after now was saved while the clock was ahead: don't wait for the clock to pass it
+        checked = self.checked if self.checked <= now else 0.0
+        tried = self.tried if self.tried <= now else 0.0
+        return now - checked >= REFRESH_HOURS * 3600 and now - tried >= RETRY_HOURS * 3600
 
     def refresh(self, github: str = "", branch: str = "") -> bool:
         """Fetch the list again; True when a newer one than the bundled list is now offered."""

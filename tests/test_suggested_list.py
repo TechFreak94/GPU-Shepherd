@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import struct
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ def _newer(doc=None):
            "files": [{"path": "Qwen9-9B-UD-Q4_K_XL.gguf", "gb": 6.1}]}
     doc["models"][0] = new
     doc["retired"] = [{**{k: v for k, v in old.items() if k != "follow"}, "replaced_by": "qwen9-9b"}]
-    doc["updated"] = "2099-01-01T00:00:00Z"
+    doc["updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return doc
 
 

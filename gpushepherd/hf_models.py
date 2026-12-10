@@ -300,7 +300,10 @@ class Library:
         now = now or time.time()
         with self._lock:
             d = self._read()
-            return now - d["checked"] >= REFRESH_HOURS * 3600 and now - d["tried"] >= RETRY_HOURS * 3600
+        # a time after now was saved while the clock was ahead: don't wait for the clock to pass it
+        checked = d["checked"] if d["checked"] <= now else 0.0
+        tried = d["tried"] if d["tried"] <= now else 0.0
+        return now - checked >= REFRESH_HOURS * 3600 and now - tried >= RETRY_HOURS * 3600
 
     def refresh(self) -> int:
         """Ask Hugging Face again; the last list stays when that fails. Returns how many it found."""
