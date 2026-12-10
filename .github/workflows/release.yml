@@ -21,10 +21,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The release commit itself is pushed with GITHUB_TOKEN, which never starts another run; this also
+  # skips one pushed by hand. Only the exact "Release X.Y.Z" form: a fix titled, say, "Release
+  # workflow: ..." is released like any other change.
+  check:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - name: Skip the release commits
+        id: check
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          subject=${MESSAGE%%$'\n'*}
+          if [ "$GITHUB_EVENT_NAME" = push ] && [[ $subject =~ ^Release\ [0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$ ]]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
-    # the release commit itself is pushed with GITHUB_TOKEN, which never starts another run;
-    # this also skips it if someone pushes one by hand
-    if: ${{ github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'Release ') }}
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
