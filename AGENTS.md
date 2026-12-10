@@ -19,7 +19,7 @@ modules a task touches: each one starts with a docstring that says what it owns.
 | `config.py` | Pydantic models stored as YAML in the data directory (layout in its docstring) |
 | `instance_templates.py` | App Center apps (Llama Swap, ComfyUI, Open WebUI, LibreChat, AnythingLLM, Hermes...) |
 | `app_updates.py` | Bringing already-installed apps up to the current template |
-| `model_library.py`, `hf_models.py`, `downloads.py` | Suggested GGUF models (built-in picks, plus trending Hugging Face ones that fit) and downloading them |
+| `model_library.py`, `suggested_models.json`, `suggested_list.py`, `hf_models.py`, `downloads.py` | Suggested GGUF models (built-in picks in the JSON file, refreshed from GitHub daily and bumped to newer versions by `scripts/model_updates.py` every two weeks; plus trending Hugging Face ones that fit) and downloading them |
 | `connectors/llamaswap.py` | Renders llama-swap's config from the model catalogue |
 | `updates.py`, `changelog.py`, `buildinfo.py` | Self-update (with `update.sh` on the host), versions, changelog |
 | `gpu.py`, `host.py`, `auth.py` | GPUs (nvidia-smi; AMD from /sys, numbered from 100), /proc CPU and RAM, passwords |
@@ -30,7 +30,7 @@ modules a task touches: each one starts with a docstring that says what it owns.
 | `logins.py`, `credits.py` | Apps' accounts and password resets; open-source credits (keep `ACKNOWLEDGEMENTS.md` in step) |
 | `presets/starter/` | The default example setup offered on first run |
 
-Host-side scripts: `install.sh`, `update.sh`, `gpu-unlock.sh`, `nvdriver.sh`. Release automation: `scripts/release.py`,
+Host-side scripts: `install.sh`, `update.sh`, `gpu-unlock.sh`, `nvdriver.sh`. Release automation: `scripts/release.py`, `scripts/model_updates.py`,
 `.github/workflows/`.
 
 ## Working on it

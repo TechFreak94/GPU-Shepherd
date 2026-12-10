@@ -153,7 +153,7 @@ def downloads(preset: Path) -> list:
     for group, size in groups.items():
         rest = []
         for rel, url in files.get(group, []):
-            s = next((s for s in model_library.SUGGESTIONS if any(s.path(f) == rel for f in s.files)), None)
+            s = next((s for s in model_library.known() if any(s.path(f) == rel for f in s.files)), None)
             if s:
                 if s not in out:
                     out.append(s)

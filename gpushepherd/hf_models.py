@@ -230,9 +230,11 @@ def choose(cand: dict, gpu_mem_gb: list[float], ram_gb: float) -> tuple[ml.Sugge
 
 
 def picks(cands: list[dict], kept: dict[str, dict], gpu_mem_gb: list[float], ram_gb: float,
-          known: tuple[ml.Suggestion, ...] = ml.SUGGESTIONS, shown: int = SHOWN) -> tuple[ml.Suggestion, ...]:
+          known: tuple[ml.Suggestion, ...] | None = None, shown: int = SHOWN) -> tuple[ml.Suggestion, ...]:
     """The Hugging Face models to offer on this machine: the ones kept (added or downloaded before,
-    in the file they got), then the trending ones that run well here and aren't a built-in pick."""
+    in the file they got), then the trending ones that run well here and aren't a built-in pick
+    (nor one a newer built-in pick replaced)."""
+    known = ml.known() if known is None else known
     taken_pages = {s.page.lower() for s in known}
     taken_names = {base_name(s.page) for s in known if s.page.startswith(ml.HF)}
     out: list[ml.Suggestion] = []

@@ -696,7 +696,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         suggested = [(s, fit, [sl for sl in tpl.slots(t) if sl.key in s.uses],
                       f"{tpl.MODELS_IN_CONTAINER}/{s.path(s.model)}" in have)
                      for s, fit in sorted(((s, model_library.fit(s, tpl.gpu_mem_gb(t, m), m.ram_gb))
-                                           for s in model_library.SUGGESTIONS + m.suggestions if keys & set(s.uses)),
+                                           for s in model_library.suggestions() + m.suggestions if keys & set(s.uses)),
                                           key=lambda x: x[1].rank)] if wants_files else []
         return page(request, "instance_guided.html", status=status, t=t, f=f, error=error, files=files,
                     suggested=suggested, models_root=tpl.MODELS_IN_CONTAINER,
@@ -1084,7 +1084,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     @app.get("/ui/credits", response_class=HTMLResponse)
     def credits_dialog(request: Request):
         apps = [t for t in tpl.TEMPLATES if t.license]
-        return page(request, "partials/credits.html", credits=credits, apps=apps, models=model_library.SUGGESTIONS)
+        return page(request, "partials/credits.html", credits=credits, apps=apps, models=model_library.suggestions())
 
     @app.get("/ui/app-updates", response_class=HTMLResponse)
     def app_updates_dialog(request: Request):

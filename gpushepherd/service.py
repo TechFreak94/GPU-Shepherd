@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import (app_updates, auth, host as host_mod, budget, downloads, drives, gpu as gpu_mod, image_updates,
                instance_templates as tpl, logins, model_library, moves, pictures as pics, storage, tuning, updates)
-from . import gpu_unlock, hf_models, nvdriver, tailscale
+from . import gpu_unlock, hf_models, nvdriver, suggested_list, tailscale
 from .config import (AutoAlias, AutoRule, Catalog, CatalogModel, ConfigError, Instance, Settings, Store,
                      VolumeMap, friendly_errors)
 from .connectors import comfyui, instance_url, llamaswap, openwebui
@@ -135,6 +135,7 @@ class Shepherd:
     openwebui_client: object = openwebui.OpenWebUI   # (address, token) -> client; a stand-in in tests
     restarter: object = None            # () -> None: restarts this process (power "restart"); a stand-in in tests
     hf: hf_models.Library | None = None    # suggested models from Hugging Face
+    model_lists: suggested_list.Lists | None = None   # the newest built-in suggested models, from GitHub
 
     def __post_init__(self):
         if self.downloads is None:
@@ -159,6 +160,8 @@ class Shepherd:
             self.image_log = image_updates.Records(self.store.root)
         if self.hf is None:
             self.hf = hf_models.Library(self.store.root)
+        if self.model_lists is None:
+            self.model_lists = suggested_list.Lists(self.store.root)
         if self.restarter is None:
             self.restarter = restart_process
         self._auto_tried: set[tuple[str, str]] = set()     # (instance, version) automatic updates tried
@@ -867,7 +870,7 @@ class Shepherd:
     def _downloading(self, instances: dict[str, Instance]) -> set[str]:
         running = {n for n, h in self.backend.helpers(DOWNLOAD_KIND).items() if h.running}
         folders = storage.model_folders(instances, tpl.MODELS_IN_CONTAINER)
-        return {str(Path(m) / s.path(f)) for s in model_library.SUGGESTIONS + self._extra()
+        return {str(Path(m) / s.path(f)) for s in model_library.known() + self._extra()
                 if self.downloads.name(s) in running
                 for f in s.files for m in folders}
 
@@ -1841,7 +1844,7 @@ class Shepherd:
         linked = self._linked()
         hf = self.hf_picks(m.gpu_mem_gb, m.ram_gb)
         helpers = self.downloads.helpers()        # one Docker listing for the whole list
-        for s in model_library.SUGGESTIONS + linked + hf:
+        for s in model_library.suggestions() + linked + hf:
             f = model_library.fit(s, m.gpu_mem_gb, m.ram_gb)
             st = self.downloads.status(s, folder, helpers)
             out.append({"key": s.key, "name": s.name, "blurb": s.blurb, "uses": list(s.uses), "page": s.page,
@@ -1865,7 +1868,7 @@ class Shepherd:
         models, kept = self.hf.state()
         if not self.store.settings().hf_suggestions:
             models = []
-        return hf_models.picks(models, kept, gpu_mem_gb, ram_gb, model_library.SUGGESTIONS + self._linked())
+        return hf_models.picks(models, kept, gpu_mem_gb, ram_gb, model_library.known() + self._linked())
 
     def _extra(self) -> tuple[model_library.Suggestion, ...]:
         """Every suggestion besides the built-in ones: added from a link, and from Hugging Face."""
@@ -1884,10 +1887,16 @@ class Shepherd:
                 else "Could not reach Hugging Face; the last list (or the built-in picks) stays.")
 
     def watch_hf_models(self, interval: float = 600.0, first: float = 30.0) -> None:
-        """Refresh the Hugging Face list about once a day, while the setting is on."""
+        """Refresh the Hugging Face list about once a day, while the setting is on, and the built-in
+        suggestions from the branch this install follows (suggested_list.py)."""
         def loop():
             threading.Event().wait(first)
             while True:
+                try:
+                    if self.model_lists.due():
+                        self.refresh_model_list()
+                except Exception as err:  # noqa: BLE001 - watching must never stop
+                    log.warning("Suggested models list: %s", err)
                 try:
                     if self.store.settings().hf_suggestions and self.hf.due():
                         self.hf.refresh()
@@ -1895,6 +1904,11 @@ class Shepherd:
                     log.warning("Hugging Face model list: %s", err)
                 threading.Event().wait(interval)
         threading.Thread(target=loop, daemon=True, name="hf-models").start()
+
+    def refresh_model_list(self) -> bool:
+        """Fetch the newest suggested models list from the repository and branch this install follows."""
+        u = updates.status(self.store.root)
+        return self.model_lists.refresh(u.github, u.branch or str(u.running.get("branch") or ""))
 
     @checked
     def set_hf_suggestions(self, on: bool) -> str:
@@ -1930,7 +1944,7 @@ class Shepherd:
         if same:
             key = str(same.get("key"))       # the same link again
         else:
-            taken = {x.key for x in model_library.SUGGESTIONS + self._extra()}
+            taken = {x.key for x in model_library.known() + self._extra()}
             key = tpl.free_id(s.key, taken)
             sizes = (_remote_gb(s.model.url), _remote_gb(s.mmproj.url) if s.mmproj else 0)
             m = self.machine()
