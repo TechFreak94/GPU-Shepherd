@@ -34,7 +34,7 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
 ## Features
 
 - **App Center**: install a Llama Swap server (with a chat model, a coding model, an embeddings model for
-  chatting with your documents, or any mix), Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
+  chatting with your documents, or any mix; a Vulkan build covers AMD GPUs), Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
   Hermes Agent, OpenCode, SillyTavern, Open Notebook, Langflow (marked *Experimental*), ComfyUI, InvokeAI or
   Speaches (speech to text and text to speech, which Open WebUI can use for voice). Open WebUI
   and SillyTavern can make pictures with a ComfyUI you pick (Open WebUI edits them too). Apps that need a helper container get it too:
@@ -79,7 +79,8 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   Gemma 4, Qwen3 Coder, Devstral, gpt-oss, MiniMax, Nemotron, Qwen3 Embedding...), each saying whether it fits this
   machine's GPUs and RAM. One click downloads it in the background and adds it with its makers'
   settings: sampling, thinking on or off, image input, MTP and the GPU / RAM split. Models trending on
-  Hugging Face that fit your machine are suggested too (Settings turns that off). The model table
+  Hugging Face that fit your machine are suggested too (Settings turns that off), and the built-in list
+  refreshes from GitHub about once a day, so newer models arrive between releases. The model table
   shows each model's size on disk and the memory it needs, and **Delete file** frees the disk space.
 
   ![Suggested models](docs/screenshots/suggested-models.png)
@@ -98,7 +99,7 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   (`gpu-shepherd start comfyui`, `apps install`, `models set`...) and a documented JSON API with a
   token, for scripts and Home Assistant. All three run the same code.
 - **AI agents**: a built-in MCP server lets Claude Code, OpenCode, Cursor and other agents check
-  the GPUs, start and swap apps, install apps and add models with the API token; a start that would
+  the GPUs, start and swap apps, install apps and add models with a token of their own; a start that would
   stop or move other apps answers with the plan first. The Claude Code plugin sets it up and tells
   the agent to show you that plan and ask before each change; see [agent-plugin](agent-plugin/README.md).
 - **Light or dark**: follows your device, or pick Light or Dark with the theme button at the top.
@@ -246,7 +247,8 @@ git clone https://github.com/TechFreak94/GPU-Shepherd.git gpu-shepherd && cd gpu
 sudo mkdir -p /opt/gpu-shepherd
 cp compose.example.yaml compose.yaml      # read the comments; adjust paths if you like
 docker compose up -d --build
-docker compose logs gpu-shepherd | grep "First start"   # the generated admin password
+docker compose logs gpu-shepherd | grep "First start"   # where the generated admin password is
+sudo cat /opt/gpu-shepherd/INITIAL_PASSWORD.txt
 ```
 
 The data folder must be mounted at the **same path** inside and outside the container (like
@@ -260,7 +262,7 @@ image published with every release. Save it as `compose.yaml` in an empty folder
 
 ```bash
 sudo docker compose up -d
-sudo docker compose logs gpu-shepherd | grep "First start"   # the generated admin password
+sudo docker compose logs gpu-shepherd | grep "First start"   # where the generated admin password is
 ```
 
 On the first start it sets up the Starter [preset](gpushepherd/presets), the same default
@@ -392,6 +394,7 @@ in the suggested models.
   state/                 what GPU Shepherd measured and decided (model memory, tuning, moves...)
   trash/                 deleted instances and files, until restored or emptied
   update/                update status, log and settings backups
+  hf-models.json, suggested-models.json   suggested model lists fetched from Hugging Face and GitHub
 ```
 
 You can edit the YAML by hand; GPU Shepherd re-reads it on every page load and shows a warning

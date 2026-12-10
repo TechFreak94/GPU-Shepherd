@@ -1,4 +1,12 @@
-"""Engine: turns plans into container changes. The only place that talks to the backend."""
+"""Engine: turns plans into container changes, and the only place that starts, stops or re-creates
+instances' containers.
+
+A plan (scheduler.py) is carried out in order: pull images first, wait for running work (drain.py),
+stop, then build each container's spec (GPUs, render nodes on AMD, llama-swap's config rendered
+from the catalogue with each model's GPUs from placement.py) and start it. The service also uses
+the backend directly, but only to read (states, logs, stats, images) and for helper containers,
+image updates and leftovers.
+"""
 from __future__ import annotations
 
 import hashlib

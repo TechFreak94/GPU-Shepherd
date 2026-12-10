@@ -1,4 +1,10 @@
-"""Web UI (FastAPI + Jinja2 + htmx). Server-rendered pages; htmx swaps in fragments."""
+"""Web UI (FastAPI + Jinja2 + htmx). Server-rendered pages; htmx swaps in fragments.
+
+create_app() also mounts the JSON API (api.py) and the MCP server (mcp.py), and its Guard
+middleware checks every request: a login for the pages (state changes only with htmx's HX-Request
+header, so no cross-site form can make one), and the API token, the agent token (MCP only) or, for
+GETs, a login under /api/v1.
+"""
 from __future__ import annotations
 
 import functools

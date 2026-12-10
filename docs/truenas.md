@@ -39,7 +39,7 @@ managed by the Apps UI.
 
    ```bash
    docker compose up -d --build
-   docker compose logs gpu-shepherd | grep "First start"
+   docker compose logs gpu-shepherd | grep "First start"   # where the admin password is saved
    ```
 
 ### Caveats

@@ -26,7 +26,7 @@ versions, so check the documentation for yours.
    ```bash
    cd /mnt/user/appdata/gpu-shepherd/src
    docker compose up -d --build
-   docker compose logs gpu-shepherd | grep "First start"
+   docker compose logs gpu-shepherd | grep "First start"   # where the admin password is saved
    ```
 
 Then open `http://<server>:8090`; see [First login](../README.md#first-login).

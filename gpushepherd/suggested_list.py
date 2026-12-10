@@ -1,6 +1,7 @@
 """Keeping the suggested models current between releases: about once a day the newest
 suggested_models.json is fetched from the branch this install follows on GitHub, and offered when
-it is newer than the one this version came with.
+it is newer than the one this version came with (Shepherd.watch_hf_models runs the refresh). An
+install whose clone isn't on GitHub, or the published image, follows UPSTREAM's main branch.
 
 The fetched list is saved as suggested-models.json in the data folder, so it is used again after a
 restart. It goes through model_library.parse like the bundled one: anything that isn't a list of

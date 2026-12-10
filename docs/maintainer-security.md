@@ -4,7 +4,8 @@ For the people who own a GPU Shepherd repository (or a fork). Contributors don't
 see [CONTRIBUTING.md](../CONTRIBUTING.md). The one thing to remember: **whoever can change `main`
 controls the code that every user's `update.sh` rebuilds and runs as root, and the container image
 published from it.** `testing` matters almost as much: it reaches `main` with the next promotion,
-and some users follow it. These settings protect both.
+and some users follow it. Installs also fetch the suggested models list from the branch they
+follow every day. These settings protect both.
 
 ## Protect `main` and `testing`
 
@@ -41,6 +42,12 @@ either let it through or release another way:
 
 Keep `RELEASE_TOKEN` as narrow and short-lived as possible, and don't give it to workflows that run
 pull request code.
+
+The [Suggested model updates workflow](../.github/workflows/model-updates.yml) opens a pull request
+into `testing` every two weeks when newer versions of the suggested models exist. With
+`RELEASE_TOKEN` it also needs *Pull requests: read and write*, and the tests then run on that pull
+request. Without it, turn on *Allow GitHub Actions to create and approve pull requests*
+(Settings > Actions > General), and close and reopen the pull request to start the tests.
 
 ## Actions
 

@@ -5,13 +5,17 @@ update.sh on the host. The two sides talk through files in <data dir>/update/, w
 path inside and outside the container:
 
   status.json  written by update.sh after every check or update (see write_status there)
-  request      written here: "check" or "update" (or "reboot" / "poweroff" for the top menu's
-               Power dialog, or "tailscale" and an action for tailscale.py); a systemd path unit installed by
-               `update.sh --enable-dashboard-updates` runs update.sh when it appears
+  request      written here: "check" or "update", "branch" and a branch name on line 2 (follow
+               another branch), "credentials" (see below), "reboot" / "poweroff" for the top menu's
+               Power dialog, or "tailscale" and an action for tailscale.py; a systemd path unit
+               installed by `update.sh --enable-dashboard-updates` runs update.sh when it appears
   log.txt      the output of the last run started from the dashboard
   changelog.md CHANGELOG.md of the newest version on the remote, saved at every check
   credentials  written here (0600) with a GitHub user name and token, or "clear"; update.sh moves
                it into the clone's .git folder at once and never writes the token anywhere else
+
+The branch picker (branch_options) lists the branches update.sh found, labelled with their pull
+requests, which are looked up on GitHub in the background and cached (pull_requests).
 
 The published image (compose.standalone.yaml, SHEPHERD_INSTALL=image) has no clone and no
 update.sh: it is updated with `docker compose pull`, and the dashboard only says so.

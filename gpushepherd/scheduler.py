@@ -13,11 +13,11 @@ Pure functions, no Docker - easy to test. Rules:
 5. A running instance that can no longer get its minimum is stopped ("preempted"), unless it
    may fall back to the CPU (`cpu_fallback`): then it keeps running with no GPU, and moves back
    onto one when a GPU is free again. A running instance whose GPU set changes is restarted.
-7. Instances with a video memory budget (`vram_gb`, one-GPU elastic only) share a GPU with each
+6. Instances with a video memory budget (`vram_gb`, one-GPU elastic only) share a GPU with each
    other, as many as fit in its memory. Instances without one never share.
-8. At boot (`first`), model servers can be put ahead of everything but the target, so chat works
+7. At boot (`first`), model servers can be put ahead of everything but the target, so chat works
    after a reboot on a machine whose GPUs can't hold every app.
-6. Starting an instance also starts the instances it `requires` (an app's database), first.
+8. Starting an instance also starts the instances it `requires` (an app's database), first.
    Stopping it stops them too, after it, unless something else still running requires them.
 
 The UI shows the plan and asks for confirmation whenever anything other than the target

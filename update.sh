@@ -95,7 +95,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # files: a known NVIDIA Container Toolkit issue. Package updates reload systemd too, so the links
 # must always be there: they are made at every run of this script (the daily check included), at
 # boot by a small service (gpu-shepherd-nvidia-links), and by a udev rule when the driver loads.
-# Unit files are also only rewritten when they change. (gpu-unlock.sh has the same helpers.)
+# Unit files are also only rewritten when they change. (gpu-unlock.sh and nvdriver.sh have the same helpers.)
 UDEV_RULE=$T/etc/udev/rules.d/71-nvidia-dev-char.rules
 LINKS_UNIT=gpu-shepherd-nvidia-links.service
 UNITS_CHANGED=0
@@ -581,7 +581,8 @@ ts_request() {   # ts_request refresh|install|up|down|https-on|https-off|logout
     esac
 }
 
-# A request from the dashboard: "check" or "update". Taken (deleted) first, so systemd doesn't
+# A request from the dashboard: check, update, branch, credentials, reboot/poweroff or tailscale
+# (line 2: the branch or the Tailscale action). Taken (deleted) first, so systemd doesn't
 # start us again for the same request; the output goes to a log the dashboard shows.
 if [ "$FROM_DASHBOARD" -eq 1 ]; then
     action=$(head -n 1 "$REQUEST" 2>/dev/null | head -c 16 | tr -dc "[:lower:]" || true)

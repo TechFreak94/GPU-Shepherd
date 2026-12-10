@@ -14,6 +14,7 @@ request into testing with the result. By hand:
 
     python3 scripts/model_updates.py              # rewrite the list, print what changed
     python3 scripts/model_updates.py --dry-run    # only print what would change
+    python3 scripts/model_updates.py --summary FILE   # also write the summary (Markdown) for the pull request
 """
 from __future__ import annotations
 

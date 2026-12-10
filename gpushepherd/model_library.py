@@ -35,7 +35,8 @@ RAM_HEADROOM = 0.75          # share of the RAM a model may use; the rest is for
 GPU_SHARE = 0.75             # share of the GPUs' memory a MoE model's layers may fill (the rest: context)
 DENSE_ON_GPU = 0.8           # a dense model that keeps this share of its layers on the GPUs is still quick
 
-# the makers' recommended sampling, by model family and mode
+# the makers' recommended sampling, by model family and mode: suggested_models.json spells out its own;
+# hf_models._sampling uses these for trending models (not all of them are used any more)
 QWEN_THINKING = "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0"
 QWEN_INSTRUCT = "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0 --presence-penalty 1.5"
 QWEN_CODER = "--temp 0.7 --top-p 0.8 --top-k 20 --repeat-penalty 1.05"

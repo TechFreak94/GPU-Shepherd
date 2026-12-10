@@ -221,6 +221,14 @@ model list with its makers' settings and downloads it if it isn't in the models 
 
 ![Suggested models](screenshots/suggested-models.png)
 
+The list below is the one this version comes with. About once a day GPU Shepherd fetches the newest
+list (`gpushepherd/suggested_models.json`) from the GitHub repository and branch it was installed
+from, and uses it when it is newer, so new models arrive between releases. It is kept as
+`suggested-models.json` in the data folder; offline, or with a list it can't read, the last good
+one (or the built-in one) stays. Every two weeks the project looks on Hugging Face for newer
+versions of these models and proposes them as a reviewed change. Replaced models stay known, so a
+copy you already downloaded keeps its settings.
+
 | Model | For | Download | Fits |
 |---|---|---|---|
 | [Qwen3 Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF) | embeddings for RAG | 0.6 GB | the CPU, kept loaded |
@@ -261,7 +269,8 @@ each GPU count.
 
 Besides the built-in list, GPU Shepherd asks Hugging Face once a day which GGUF models are trending
 (from unsloth, ggml-org, bartowski and LM Studio) and suggests up to ten that fit this machine and
-won't be slow, in a Q4 file where there is one. They carry a *Hugging Face* tag, are cached in
+won't be slow, in a 4-bit file where there is one (8-bit for small models, 3- or 2-bit for big ones
+that wouldn't fit otherwise). They carry a *Hugging Face* tag, are cached in
 `hf-models.json` in the data folder, and the built-in list is used when Hugging Face can't be reached.
 **Settings > Suggested models** turns this off (`hf_suggestions`) or asks now.
 
@@ -531,7 +540,8 @@ The App Center doesn't offer LobeChat (its current version needs PostgreSQL, S3 
 auth key set and a fixed public address before it starts) or Odysseus (its model servers can only
 be added inside the app); install those with *Any Docker image* or Docker Compose.
 
-Open WebUI, LibreChat, AnythingLLM, Langflow and Hermes Agent can also install a new Llama Swap alongside themselves
+Every app that uses a model server (Open WebUI, Hermes Agent, OpenCode, LibreChat, AnythingLLM, Langflow,
+SillyTavern and Open Notebook) can also install a new Llama Swap alongside itself
 (*A new Llama Swap, installed with it*), with a chat model you pick from the models folder.
 It is offered first when there is no model server yet, and the install page says so, with an
 *Install a Llama Swap server first* button: that installs the Llama Swap and then comes back to the app,

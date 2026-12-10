@@ -1,8 +1,8 @@
 # Every two weeks (the 1st and 15th of the month), looks on Hugging Face for newer versions of the
 # suggested models (scripts/model_updates.py: Qwen3.6 35B-A3B -> Qwen4 35B-A3B and the like) and,
 # when it finds some, opens a pull request into testing that updates gpushepherd/suggested_models.json.
-# Nothing changes until someone reviews and merges it; installs then fetch the new list from their
-# branch within a day (suggested_list.py), and the next release ships it.
+# Nothing changes until someone reviews and merges it; installs then fetch the new list from the
+# branch they follow within a day (suggested_list.py): testing at once, main once it is promoted.
 #
 # The branch is pushed and the pull request opened with the RELEASE_TOKEN secret when there is one
 # (it needs Contents and Pull requests: read and write), so the tests run on it; with GITHUB_TOKEN

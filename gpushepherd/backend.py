@@ -4,8 +4,9 @@ Every container GPU Shepherd creates carries labels:
     gpushepherd.instance   the instance id
     gpushepherd.gpus       comma-separated GPU indices it was given ("" = none)
     gpushepherd.config     fingerprint of the instance config it was created from
-Short-lived helper containers (model downloads) carry gpushepherd.helper instead, so they are
-never mistaken for an instance.
+Short-lived helper containers (model downloads, folder moves, looking at and mounting drives,
+file deletes: run_helper and run_task) carry gpushepherd.helper instead, so they are never
+mistaken for an instance.
 Where Docker keeps logs in its default json-file format, which grows without limit, every
 container gets a size limit (LOG_LIMIT), so a chatty model server can't fill the disk over months.
 GPU assignments are baked in at creation time, so moving an instance to other GPUs means

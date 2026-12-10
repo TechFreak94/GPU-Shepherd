@@ -201,7 +201,8 @@ it ask questions and follow a change as it runs). Options go before the command,
 ### Commands
 
 Everything on the dashboard, the App Center, the Models pages and Settings has a command. The
-theme is the one exception: it is a choice saved in each browser.
+exceptions are the theme (a choice saved in each browser) and the two experimental settings, which
+have the host scripts [`gpu-unlock.sh`](#gpu-unlocksh) and [`nvdriver.sh`](#nvdriversh) and the [API](api.md#tensor-unlock) instead.
 
 | Command | What it does | On the dashboard |
 |---|---|---|
@@ -277,8 +278,8 @@ data folder (change it under Settings afterwards, which deletes the file). Eithe
 once, without a restart. Without `-it` it can't ask, so it makes one up. From a script, pipe the
 password in: `printf '%s\n' "$PASSWORD" | sudo docker exec -i gpu-shepherd gpu-shepherd --reset-password --password-stdin`.
 
-On the first start, the generated password is in the same file and in
-`sudo docker compose logs gpu-shepherd`.
+On the first start, the generated password is in the same file; `sudo docker compose logs gpu-shepherd`
+says where that file is (the password itself is never logged).
 
 ### Run without Docker or GPUs
 
