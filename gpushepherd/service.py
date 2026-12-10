@@ -1676,15 +1676,18 @@ class Shepherd:
             except Exception as err:  # noqa: BLE001 - measuring must never get in the way
                 log.debug("measuring %s failed: %s", iid, err)
 
-    def start_measuring(self, interval: float = 60.0) -> None:
+    def start_measuring(self, interval: float = 60.0) -> threading.Event:
+        """Measure the running model servers every interval seconds; set the returned event to stop."""
+        stop = threading.Event()
+
         def loop():
-            while True:
-                threading.Event().wait(interval)
+            while not stop.wait(interval):
                 try:
                     self.measure()
                 except Exception as err:  # noqa: BLE001 - measuring must never stop (Docker restarting...)
                     log.warning("measuring the models failed: %s", getattr(err, "msg", err))
         threading.Thread(target=loop, daemon=True, name="measure").start()
+        return stop
 
     def _suggestions(self, iid: str) -> tuple[Instance, Catalog, list[tuning.Suggestion]]:
         inst, cat = self.server(iid)

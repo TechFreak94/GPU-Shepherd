@@ -193,11 +193,14 @@ def test_measuring_keeps_going_after_an_error(stack, monkeypatch):
         calls.append(1)
         raise BackendError("Docker is restarting")
     monkeypatch.setattr(svc, "measure", boom)
-    svc.start_measuring(interval=0.01)
-    for _ in range(200):
-        if len(calls) >= 3:
-            break
-        time.sleep(0.01)
+    stop = svc.start_measuring(interval=0.01)
+    try:
+        for _ in range(200):
+            if len(calls) >= 3:
+                break
+            time.sleep(0.01)
+    finally:
+        stop.set()    # a thread left running would keep querying GPUs after this test's fake ones are gone
     assert len(calls) >= 3
 
 
@@ -249,7 +252,8 @@ def test_cli_bad_offload_number_is_a_plain_error(stack, monkeypatch, capsys):
 # ------------------------------------------------------------------ B8
 def test_instance_list_survives_a_broken_model_list(stack):
     app, client, _, data = stack
-    assert client.post("/api/v1/instances/llm/start", json={"confirm": True}).status_code == 202
+    r = client.post("/api/v1/instances/llm/start", json={"confirm": True})
+    assert r.status_code == 202, r.text
     wait(app)
     (data / "catalogs" / "llm.yaml").write_text("models: [ {id: : broken\n")
     r = client.get("/api/v1/instances")
