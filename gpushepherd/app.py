@@ -1573,8 +1573,17 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     if autostart if autostart is not None else os.environ.get("SHEPHERD_AUTOSTART", "1") == "1":
         try:
             p = engine.autostart_plan()
-            if not p.error and not p.is_noop:
-                jobs.submit("Autostart", lambda job: engine.execute(p, job, job))
+            if p.error:
+                log.warning("autostart skipped: %s", p.error)
+            else:
+                if left := engine.autostart_left_out(p):
+                    log.warning("autostart: not starting %s (no GPU for it); start it from the dashboard",
+                                ", ".join(left))
+                if p.on_cpu:
+                    log.warning("autostart: %s will run on the CPU (no GPU free for it%s)", ", ".join(p.on_cpu),
+                                "; the GPUs can't be read right now" if engine.snapshot().gpu_error else "")
+                if not p.is_noop:
+                    jobs.submit("Autostart", lambda job: engine.execute(p, job, job))
         except Exception as err:  # noqa: BLE001
             log.warning("autostart skipped: %s", err)
     if autostart is not False:            # tests turn the background work off

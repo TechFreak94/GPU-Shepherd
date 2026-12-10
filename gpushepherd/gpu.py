@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import AMD_BASE, gpu_label, gpu_vendor
 
@@ -117,7 +118,12 @@ def explain_failure(output: str, code: int) -> str:
 
 
 def _num(text: str) -> float:
-    return float(text) if text not in ("", "[N/A]", "N/A") else 0.0
+    """A number nvidia-smi printed; 0 for its placeholders ("[N/A]", "[Not Supported]",
+    "[Insufficient Permissions]"...), so the GPU is still listed (0 = not known)."""
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
 
 
 def _bus(text: str) -> str:
@@ -198,12 +204,12 @@ def cuda_names(indices: list[int]) -> list[str] | None:
     return names if all(names) else None
 
 
-def physical_cores() -> int:
+def physical_cores(cpuinfo: str = "/proc/cpuinfo", sys_root: str = "/sys/devices/system/cpu") -> int:
     """Physical CPU cores (best llama.cpp thread count for CPU-offloaded work)."""
     pairs = set()
     phys = core = None
     try:
-        with open("/proc/cpuinfo", encoding="utf-8") as fh:
+        with open(cpuinfo, encoding="utf-8") as fh:
             for line in fh:
                 if line.startswith("physical id"):
                     phys = line.split(":")[1].strip()
@@ -215,4 +221,15 @@ def physical_cores() -> int:
                     phys = core = None
     except OSError:
         pass
-    return len(pairs) or max(1, (os.cpu_count() or 2) // 2)
+    return len(pairs) or _sys_cores(sys_root) or max(1, os.cpu_count() or 1)
+
+
+def _sys_cores(root: str = "/sys/devices/system/cpu") -> int:
+    """Physical cores from sysfs topology (ARM's /proc/cpuinfo has no core ids); 0 if unknown."""
+    pairs = set()
+    for topo in Path(root).glob("cpu[0-9]*/topology"):
+        try:
+            pairs.add(((topo / "physical_package_id").read_text().strip(), (topo / "core_id").read_text().strip()))
+        except OSError:
+            continue
+    return len(pairs)

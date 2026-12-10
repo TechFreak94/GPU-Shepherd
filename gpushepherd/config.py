@@ -466,6 +466,8 @@ def _load(path: Path, cls):
         raw = _read_yaml(path)
     except yaml.YAMLError as err:
         raise ConfigError(f"{path.name}: not valid YAML ({err})") from err
+    except (OSError, UnicodeDecodeError) as err:   # not UTF-8, not ours to read, gone meanwhile
+        raise ConfigError(f"{path.name}: can't be read ({err})") from err
     try:
         return cls.model_validate(raw)
     except ValidationError as err:
