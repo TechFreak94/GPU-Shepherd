@@ -131,7 +131,12 @@ class Downloads:
             if self._starting.get(name) == "":
                 return f"{s.name} is already starting to download."
             self._starting[name] = ""
-        helper = self.backend.helpers(KIND).get(name)
+        try:
+            helper = self.backend.helpers(KIND).get(name)
+        except Exception:
+            with self._lock:             # not left "starting" for good: a retry can go ahead
+                self._starting.pop(name, None)
+            raise
         if helper and helper.running:
             with self._lock:
                 self._starting.pop(name, None)

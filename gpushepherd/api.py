@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__, auth, changelog, host as host_mod, instance_templates as tpl, updates
-from .config import AutoAlias, CatalogModel, ConfigError, Instance
+from .config import AutoAlias, CatalogModel, ConfigError, Instance, Settings
 from .connectors import llamaswap
 from .jobs import Job
 from .service import Problem, Shepherd, message
@@ -80,11 +80,15 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
                 notes = engine.gpu_notes(snap) if inst.gpu.mode != "none" else {}
             except Exception:  # noqa: BLE001 - only a hint
                 notes = {}
+        try:                             # a model server's broken model list must not fail the whole list
+            changed = bool(running and st.config_hash and not engine.config_matches(inst, st.config_hash))
+        except ConfigError:
+            changed = False
         return inst.model_dump(mode="json") | {"state": {
             "running": running, "status": st.status if st else "not created",
             "status_text": st.status_text if st else "", "gpus": snap.allocations.get(inst.id, []),
             "container": engine.container_name(inst.id),
-            "restart_needed": bool(running and st.config_hash and not engine.config_matches(inst, st.config_hash)),
+            "restart_needed": changed,
             "gpu_note": notes.get(inst.id, "")}}
 
     # ------------------------------------------------------------------ state
@@ -277,7 +281,8 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     @handle
     def get_models(request: Request, iid: str):
         inst, cat = svc.server(iid)
-        loaded, err = svc.loaded(iid, cat)
+        states = svc.backend.states()       # one Docker listing for the three that need it
+        loaded, err = svc.loaded(iid, cat, states)
         files, notes = llamaswap.local_model_files(inst)
         return {"models": [m.model_dump(mode="json") for m in cat.models],
                 "auto_aliases": [a.model_dump(mode="json") for a in cat.auto_aliases],
@@ -285,10 +290,10 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
                              "health_timeout": cat.health_timeout, "fit_gpus": cat.fit_gpus,
                              "auto_tune": cat.auto_tune,
                              "api_key": cat.api_key},
-                "placement": svc.placement(iid, cat),
+                "placement": svc.placement(iid, cat, states),
                 "loaded": loaded, "loading": sorted(svc.loading.get(iid, set())), "error": err,
                 "files": files, "file_notes": notes, "missing": svc.missing_files(iid),
-                "start_failures": svc.start_failures(iid)}
+                "start_failures": svc.start_failures(iid, states)}
 
     @r.put("/api/v1/instances/{iid}/models/{mid}")
     @handle
@@ -451,20 +456,23 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         unknown = set(data) - {"bind_address", "network", "trash_days", "image_check_hours", "hf_suggestions"}
         if unknown:
             raise Problem(f"unknown or read-only setting(s): {', '.join(sorted(unknown))}")
+        # every field is checked before any is saved, so a bad one changes nothing
+        if "trash_days" in data and not str(data["trash_days"]).isdigit():
+            raise Problem("trash_days must be a whole number of days (0 = keep until emptied)")
+        if "image_check_hours" in data and not str(data["image_check_hours"]).isdigit():
+            raise Problem("image_check_hours must be a whole number of hours (0 = only when asked)")
+        if "hf_suggestions" in data and not isinstance(data["hf_suggestions"], bool):
+            raise Problem("hf_suggestions must be true or false")
+        numbers = {k: int(str(data[k])) for k in ("trash_days", "image_check_hours") if k in data}
+        Settings.model_validate(store.settings().model_dump() | numbers)      # in range
+        if {"bind_address", "network"} & set(data):
+            svc.check_containers(data.get("bind_address"), data.get("network"))
         msgs = []
         if "trash_days" in data:
-            days = str(data["trash_days"])
-            if not days.isdigit():
-                raise Problem("trash_days must be a whole number of days (0 = keep until emptied)")
-            msgs.append(svc.set_trash_days(int(days)))
+            msgs.append(svc.set_trash_days(numbers["trash_days"]))
         if "image_check_hours" in data:
-            hours = str(data["image_check_hours"])
-            if not hours.isdigit():
-                raise Problem("image_check_hours must be a whole number of hours (0 = only when asked)")
-            msgs.append(svc.set_image_check_hours(int(hours)))
+            msgs.append(svc.set_image_check_hours(numbers["image_check_hours"]))
         if "hf_suggestions" in data:
-            if not isinstance(data["hf_suggestions"], bool):
-                raise Problem("hf_suggestions must be true or false")
             msgs.append(svc.set_hf_suggestions(data["hf_suggestions"]))
         if {"bind_address", "network"} & set(data):
             msgs.append(svc.set_containers(data.get("bind_address"), data.get("network")))
@@ -578,7 +586,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     @r.get("/api/v1/trash")
     @handle
     def get_trash(request: Request):
-        return svc.storage()["trash"]
+        return [asdict(e) | {"age_days": e.age_days} for e in svc.trash_entries()]
 
     @r.post("/api/v1/trash/{eid}/restore")
     @handle

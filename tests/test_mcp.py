@@ -113,7 +113,8 @@ def test_every_tool_reaches_a_real_endpoint(stack):
 def test_ids_stay_in_their_place():
     with pytest.raises(ValueError):
         mcp.seg("..")
-    assert mcp.seg("../settings/password") == "..%2Fsettings%2Fpassword"
+    with pytest.raises(ValueError):
+        mcp.seg("../settings/password")
 
 
 def test_look_then_start_with_confirm(stack):
