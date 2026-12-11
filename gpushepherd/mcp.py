@@ -51,10 +51,13 @@ Starting an instance can stop or move others to free GPUs. Rules:
 
 
 def seg(value: Any) -> str:
-    """One path segment, so an ID can't reach another endpoint."""
+    """One path segment, so an ID can't reach another endpoint. "/" is refused rather than quoted:
+    the in-process call unquotes %2F back into a "/" before routing."""
     text = str(value)
     if not text or text in (".", ".."):
         raise ValueError("an ID can't be empty")
+    if "/" in text or "\\" in text or "%" in text:
+        raise ValueError(f"'{text}' is not an ID")
     return quote(text, safe="")
 
 
@@ -90,9 +93,19 @@ class Tool:
                 "inputSchema": self.schema, "annotations": self.annotations}
 
 
+def log_lines(args: dict) -> int:
+    """The lines asked for, between 1 and 5000 (ValueError for one that isn't a number)."""
+    return max(1, min(int(args.get("lines") or LOG_LINES), 5000))
+
+
+def logs(a: dict) -> tuple:
+    log_lines(a)                         # checked here, where a bad value is an "invalid arguments" answer
+    return "GET", f"{API}/instances/{seg(a['id'])}/logs", None
+
+
 def tail_logs(answer: Any, args: dict) -> Any:
     if isinstance(answer, dict) and isinstance(answer.get("logs"), str):
-        n = max(1, min(int(args.get("lines") or LOG_LINES), 5000))
+        n = log_lines(args)
         lines = answer["logs"].splitlines()
         answer = {"logs": "\n".join(lines[-n:]), "lines_shown": min(n, len(lines)), "lines_total": len(lines)}
     return answer
@@ -109,6 +122,21 @@ def hide_secrets(answer: Any, args: dict | None = None) -> Any:
     if isinstance(answer, dict) and isinstance(answer.get("env"), dict):
         answer = answer | {"env": {k: "(hidden: see the dashboard)" if SECRET_NAME.search(k) and v else v
                                    for k, v in answer["env"].items()}}
+    return answer
+
+
+def hide_installed(answer: Any, args: dict | None = None) -> Any:
+    """install_app's answer: the new instance's generated passwords and keys hidden."""
+    if isinstance(answer, dict) and isinstance(answer.get("instance"), dict):
+        answer = answer | {"instance": hide_secrets(answer["instance"])}
+    return answer
+
+
+def hide_api_key(answer: Any, args: dict | None = None) -> Any:
+    """list_models' answer: the model server's API key (also its web login) hidden."""
+    settings = answer.get("settings") if isinstance(answer, dict) else None
+    if isinstance(settings, dict) and settings.get("api_key"):
+        answer = answer | {"settings": settings | {"api_key": "(hidden: see the dashboard)"}}
     return answer
 
 
@@ -144,7 +172,7 @@ TOOLS: list[Tool] = [
     Tool("get_logs", "Read an instance's log", "The last lines of an instance's container log.",
          obj({"id": ID, "lines": {"type": "integer", "minimum": 1, "maximum": 5000, "default": LOG_LINES,
                                   "description": "How many of the last lines to show."}}, ("id",)),
-         get(f"{API}/instances/{{id}}/logs"), read_only=True, shape=tail_logs),
+         logs, read_only=True, shape=tail_logs),
     Tool("get_priority", "Show the GPU priority order",
          "The apps that use GPUs, first = keeps its GPUs when there are not enough. Each has rank, running state, "
          "GPUs and the 0-100 priority number behind the order.",
@@ -171,7 +199,7 @@ TOOLS: list[Tool] = [
          get(f"{API}/apps/{{key}}"), read_only=True),
     Tool("list_models", "List a model server's models",
          "For a model server (kind llama-swap): its models, auto tags, which are loaded, and the .gguf files it sees.",
-         obj({"id": ID}, ("id",)), get(f"{API}/instances/{{id}}/models"), read_only=True),
+         obj({"id": ID}, ("id",)), get(f"{API}/instances/{{id}}/models"), read_only=True, shape=hide_api_key),
     Tool("list_suggested_models", "List suggested models",
          "Suggested models for a model server, best fit for this machine first, with their download state.",
          obj({"id": ID}, ("id",)), get(f"{API}/instances/{{id}}/suggestions"), read_only=True),
@@ -214,7 +242,7 @@ TOOLS: list[Tool] = [
          obj({"key": {"type": "string", "description": "App key from list_apps."},
               "answers": {"type": "object", "description": "Install answers that differ from the defaults."}},
              ("key",)),
-         install),
+         install, shape=hide_installed),
     Tool("add_suggested_model", "Add a suggested model",
          "Add a suggested model to a model server with its makers' settings, downloading it in the background.",
          obj({"id": ID, "key": {"type": "string", "description": "Suggestion key from list_suggested_models."}},

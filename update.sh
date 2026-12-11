@@ -27,6 +27,7 @@ ASSUME_YES=0
 STASH=0
 REBUILD=0
 SWITCH_TO=""            # --branch: the branch to follow from now on
+ASKED=0                 # the switch to SWITCH_TO was already confirmed, so the update isn't asked again
 ROLLBACK=0
 RESTORE=0
 RESTORE_FILE=""
@@ -95,7 +96,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # files: a known NVIDIA Container Toolkit issue. Package updates reload systemd too, so the links
 # must always be there: they are made at every run of this script (the daily check included), at
 # boot by a small service (gpu-shepherd-nvidia-links), and by a udev rule when the driver loads.
-# Unit files are also only rewritten when they change. (gpu-unlock.sh has the same helpers.)
+# Unit files are also only rewritten when they change. (gpu-unlock.sh and nvdriver.sh have the same helpers.)
 UDEV_RULE=$T/etc/udev/rules.d/71-nvidia-dev-char.rules
 LINKS_UNIT=gpu-shepherd-nvidia-links.service
 UNITS_CHANGED=0
@@ -180,11 +181,22 @@ done
 
 # --------------------------------------------------------------------------- where things are
 
+# compose.yaml values: the data folder (KEY: value or - KEY=value, with or without quotes or a
+# trailing comment) and the host port mapped to 8090 ("9000:8090", 9000:8090, "127.0.0.1:9000:8090",
+# "9000:8090/tcp"). Empty when not found.
+compose_data_dir() {
+    sed -n -E "s/^[[:space:]]*(-[[:space:]]*)?[\"']?SHEPHERD_DATA_DIR[[:space:]]*[:=][[:space:]]*//p" "$1" | head -n 1 |
+        sed -E "s/[[:space:]]+#.*\$//; s/[[:space:]]+\$//; s/^[\"']//; s/[\"']\$//"
+}
+compose_port() {
+    sed -n -E "s/^[[:space:]]*-[[:space:]]*[\"']?([0-9.]+:|\\[[0-9a-fA-F:]*\\]:)?([0-9]+):8090(\\/tcp)?[\"']?([[:space:]].*)?\$/\\2/p" "$1" | head -n 1
+}
+
 # The data folder and port come from compose.yaml, the same way install.sh reads them.
 DATA_DIR=""; PORT=""
 if [ -f "$HERE/compose.yaml" ]; then
-    DATA_DIR=$(sed -n 's/^ *SHEPHERD_DATA_DIR: *//p' "$HERE/compose.yaml" | head -n 1)
-    PORT=$(sed -n 's/^ *- *"\([0-9]*\):8090".*/\1/p' "$HERE/compose.yaml" | head -n 1)
+    DATA_DIR=$(compose_data_dir "$HERE/compose.yaml")
+    PORT=$(compose_port "$HERE/compose.yaml")
 fi
 DATA_DIR=${DATA_DIR:-/opt/gpu-shepherd}
 PORT=${PORT:-8090}
@@ -408,19 +420,10 @@ fi
 
 # --------------------------------------------------------------------------- dashboard service
 
-if [ "$SERVICE" = enable ]; then
-    { have systemctl && [ -d /run/systemd/system ]; } || { err "systemd is needed for dashboard updates (on WSL2:
-       set [boot] systemd=true in /etc/wsl.conf, then wsl --shutdown in Windows)"; exit 1; }
-    [ -d "$DATA_DIR" ] || { err "$DATA_DIR does not exist yet; run install.sh first"; exit 1; }
-    mkdir -p "$STATE_DIR"
-    # The service runs this script as root from this folder, so whoever can change the folder can
-    # run commands as root. Fine for an account that can already use sudo or docker; worth knowing
-    # for any other.
-    if [ "$OWNER" != root ]; then
-        warn "this folder belongs to $OWNER, and the update service runs update.sh from it as root:
-         whoever can log in as $OWNER (or change files here) can run commands as root. If $OWNER is
-         not an account you trust like root, make root the owner: sudo chown -R root:root $HERE"
-    fi
+# The dashboard updates' units. Written by --enable-dashboard-updates, and again by every update
+# while they are on (see refresh_update_units), so a fix to them reaches existing installs.
+# The service exits 10 after a check that finds an update, which isn't a failure.
+write_update_units() {
     put_unit "$UNIT_DIR/$UNIT.path" <<EOF
 # Written by $HERE/update.sh --enable-dashboard-updates. Remove with --disable-dashboard-updates.
 [Unit]
@@ -441,6 +444,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+SuccessExitStatus=10
 # Through bash, so SELinux (Fedora, RHEL) lets systemd run it from a clone in a home folder.
 ExecStart=/bin/bash "$HERE/update.sh" --from-dashboard
 EOF
@@ -470,6 +474,27 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+}
+refresh_update_units() {   # rewrite them if they differ from this version's (root, dashboard updates on)
+    [ "$(id -u)" -eq 0 ] && service_enabled || return 0
+    write_update_units
+    [ "$UNITS_CHANGED" -eq 0 ] || reload_units || warn "could not reload systemd after updating the update service's units"
+}
+
+if [ "$SERVICE" = enable ]; then
+    { have systemctl && [ -d /run/systemd/system ]; } || { err "systemd is needed for dashboard updates (on WSL2:
+       set [boot] systemd=true in /etc/wsl.conf, then wsl --shutdown in Windows)"; exit 1; }
+    [ -d "$DATA_DIR" ] || { err "$DATA_DIR does not exist yet; run install.sh first"; exit 1; }
+    mkdir -p "$STATE_DIR"
+    # The service runs this script as root from this folder, so whoever can change the folder can
+    # run commands as root. Fine for an account that can already use sudo or docker; worth knowing
+    # for any other.
+    if [ "$OWNER" != root ]; then
+        warn "this folder belongs to $OWNER, and the update service runs update.sh from it as root:
+         whoever can log in as $OWNER (or change files here) can run commands as root. If $OWNER is
+         not an account you trust like root, make root the owner: sudo chown -R root:root $HERE"
+    fi
+    write_update_units
     [ "$UNITS_CHANGED" -eq 0 ] || reload_units
     systemctl enable --no-reload --now "$UNIT.path" "$UNIT-check.timer" >/dev/null
     unlock_service
@@ -581,7 +606,8 @@ ts_request() {   # ts_request refresh|install|up|down|https-on|https-off|logout
     esac
 }
 
-# A request from the dashboard: "check" or "update". Taken (deleted) first, so systemd doesn't
+# A request from the dashboard: check, update, branch, credentials, reboot/poweroff or tailscale
+# (line 2: the branch or the Tailscale action). Taken (deleted) first, so systemd doesn't
 # start us again for the same request; the output goes to a log the dashboard shows.
 if [ "$FROM_DASHBOARD" -eq 1 ]; then
     action=$(head -n 1 "$REQUEST" 2>/dev/null | head -c 16 | tr -dc "[:lower:]" || true)
@@ -737,7 +763,9 @@ recover() {
         how="a rebuild of the old code"
     fi
     backup=$(cat "$STATE_DIR/last-backup" 2>/dev/null || true)
-    if [ -n "$how" ] && [ -n "$old" ] && [ -n "$backup" ] && [ -f "$backup" ]; then
+    # Only when the new version ran (it failed at "start"): after a failed build the old container
+    # kept running, so nothing was migrated and changes made meanwhile in the dashboard must stay.
+    if [ "$failed_step" = start ] && [ -n "$how" ] && [ -n "$old" ] && [ -n "$backup" ] && [ -f "$backup" ]; then
         restore_settings "$backup" || warn "could not restore the settings from $backup"
     fi
     BEHIND=$(g rev-list --count "HEAD..${UPSTREAM:-HEAD}" 2>/dev/null || echo 0)
@@ -794,6 +822,7 @@ rebuild() {   # rebuild OLD_COMMIT: rebuild and restart GPU Shepherd, then wait 
     mount_mnt
     # Before the rebuild, so that if it ever has to reload systemd, the new container isn't the one
     # that loses its GPUs.
+    refresh_update_units
     unlock_service
     nvdriver_service
     say "Rebuilding and restarting GPU Shepherd (your instances keep running)"
@@ -912,6 +941,11 @@ if [ -n "$SWITCH_TO" ] && [ "$SWITCH_TO" != "$BRANCH" ]; then
     case "$SWITCH_TO" in -*|*..*|*//*|*.lock|*@\{*) fail "'$SWITCH_TO' is not a usable branch name" ;; esac
     g show-ref --verify --quiet "refs/remotes/$REMOTE/$SWITCH_TO" || fail "there is no branch '$SWITCH_TO' on '$REMOTE'"
     [ -z "$LOCAL_CHANGES" ] || fail "you changed files in $HERE, so the branch was not switched. Run  sudo ./update.sh --stash  first, or undo them."
+    if [ "$CHECK" -eq 0 ]; then        # ask before the clone is touched, so "no" really changes nothing
+        echo
+        ask_yes "Switch from $BRANCH to $SWITCH_TO and rebuild GPU Shepherd?" || { echo "Nothing was changed."; exit 2; }
+        ASKED=1
+    fi
     say "Switching from $BRANCH to $SWITCH_TO"
     save_recovery
     write_status updating "Switching to branch $SWITCH_TO" download
@@ -977,8 +1011,10 @@ if [ -n "$LOCAL_CHANGES" ]; then
     fi
 fi
 
-echo
-ask_yes "Update now and rebuild GPU Shepherd?" || { echo "Nothing was changed."; exit 2; }
+if [ "$ASKED" -eq 0 ]; then
+    echo
+    ask_yes "Update now and rebuild GPU Shepherd?" || { echo "Nothing was changed."; exit 2; }
+fi
 
 if [ -n "$LOCAL_CHANGES" ]; then
     say "Setting your changes aside"
@@ -1014,4 +1050,4 @@ if ! bash -n "$HERE/update.sh" 2>/dev/null || ! grep -q -- '--finish)' "$HERE/up
 fi
 next=(--finish "$OLD")
 [ "$QUIET" -eq 0 ] || next+=(--quiet)
-exec "$HERE/update.sh" "${next[@]}"
+exec bash "$HERE/update.sh" "${next[@]}"    # through bash: works without the file's exec bit

@@ -1,4 +1,12 @@
-"""Engine: turns plans into container changes. The only place that talks to the backend."""
+"""Engine: turns plans into container changes, and the only place that starts, stops or re-creates
+instances' containers.
+
+A plan (scheduler.py) is carried out in order: pull images first, wait for running work (drain.py),
+stop, then build each container's spec (GPUs, render nodes on AMD, llama-swap's config rendered
+from the catalogue with each model's GPUs from placement.py) and start it. The service also uses
+the backend directly, but only to read (states, logs, stats, images) and for helper containers,
+image updates and leftovers.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -182,9 +190,20 @@ class Engine:
         return self.plan("rebalance", None, wanted,
                          first={i for i in wanted if instances[i].kind == "llama-swap"})
 
+    def autostart_left_out(self, p: Plan) -> list[str]:
+        """Names of autostart instances the plan doesn't run (no GPU for them), for the log."""
+        instances, _ = self.store.instances()
+        return [inst.name for i, inst in instances.items() if inst.autostart and i not in p.allocations]
+
     # ------------------------------------------------------------------ execution
     def _probe(self, inst: Instance) -> drain.Activity:
-        return drain.probe(inst, self.store.catalog(inst.id) if inst.kind == "llama-swap" else None)
+        if inst.kind != "llama-swap":
+            return drain.probe(inst)
+        try:
+            cat = self.store.catalog(inst.id)
+        except ConfigError:     # a broken model list must not keep it from being stopped
+            return drain.Activity(None, "its model list can't be read")
+        return drain.probe(inst, cat)
 
     def execute(self, p: Plan, log, job=None) -> None:
         """Carry out a plan. `job` (jobs.Job) lets the dashboard follow and steer the wait for
@@ -285,8 +304,11 @@ class Engine:
         log("Looking for llama-server inside the image")
         out = self.backend.probe(inst.image, llamaswap.DETECT_SCRIPT)
         path = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip().startswith("/")), "")
-        catalog.llama_server = path or "/app/llama-server"
-        log(f"llama-server: {catalog.llama_server}" + ("" if path else " (guessed)"))
+        found = path or "/app/llama-server"
+        log(f"llama-server: {found}" + ("" if path else " (guessed)"))
+        # The probe can take a while: reload so models saved meanwhile are kept, and set only this.
+        catalog = self.store.catalog(inst.id)
+        catalog.llama_server = found
         self.store.save_catalog(catalog)
         return catalog
 

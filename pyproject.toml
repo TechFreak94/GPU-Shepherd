@@ -35,7 +35,7 @@ version = {attr = "gpushepherd.__version__"}
 include = ["gpushepherd*"]
 
 [tool.setuptools.package-data]
-gpushepherd = ["templates/*.html", "templates/partials/*.html", "static/*", "presets/*.md", "presets/*.sh", "presets/*/*.yaml", "presets/*/*.txt", "presets/*/*.md", "presets/*/*/*.yaml", "presets/*/appdata/**/*"]
+gpushepherd = ["suggested_models.json", "templates/*.html", "templates/partials/*.html", "static/*", "presets/*.md", "presets/*.sh", "presets/*/*.yaml", "presets/*/*.txt", "presets/*/*.md", "presets/*/*/*.yaml", "presets/*/appdata/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

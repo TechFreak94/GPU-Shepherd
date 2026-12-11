@@ -19,6 +19,7 @@ AI agent ── MCP ─> mcp.py (/api/v1/mcp) ─ in-process ─> api.py        
                       ├─ instance_templates.py   the App Center's apps and what they build (pure)
                       ├─ model_library.py   suggested models, whether they fit, their settings (pure)
                       ├─ hf_models.py  models trending on Hugging Face that fit this machine (daily, cached)
+                      ├─ suggested_list.py   the newest suggested models list, fetched daily from GitHub (cached)
                       ├─ downloads.py  fetches suggested models in a helper container (curl)
                       ├─ jobs.py       one change at a time, in a background thread, with a log
                       ├─ drain.py      wait for running work (chats, queued images) before a stop

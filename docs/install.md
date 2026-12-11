@@ -230,7 +230,8 @@ git clone https://github.com/TechFreak94/GPU-Shepherd.git gpu-shepherd && cd gpu
 sudo mkdir -p /opt/gpu-shepherd
 cp compose.example.yaml compose.yaml      # read the comments; adjust paths if you like
 sudo docker compose up -d --build
-sudo docker compose logs gpu-shepherd | grep "First start"   # the generated admin password
+sudo docker compose logs gpu-shepherd | grep "First start"   # where the generated admin password is
+sudo cat /opt/gpu-shepherd/INITIAL_PASSWORD.txt
 ```
 
 or run the published image with [compose.standalone.yaml](../compose.standalone.yaml) (see

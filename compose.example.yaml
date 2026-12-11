@@ -1,6 +1,6 @@
 # GPU Shepherd - copy to compose.yaml, adjust the paths, then:  docker compose up -d --build
-# Open http://<server>:8090 and log in as "admin". The first-run password is printed in
-# `docker compose logs gpu-shepherd` and saved in /opt/gpu-shepherd/INITIAL_PASSWORD.txt.
+# Open http://<server>:8090 and log in as "admin". The first-run password is saved in
+# /opt/gpu-shepherd/INITIAL_PASSWORD.txt (`docker compose logs gpu-shepherd` says where; it never logs it).
 services:
   gpu-shepherd:
     build: .
@@ -27,7 +27,7 @@ services:
       # The data folder MUST be mounted at the same path inside and outside: GPU Shepherd hands
       # paths inside it to Docker for the containers it creates (same rule as Dockge's stacks dir).
       - /opt/gpu-shepherd:/opt/gpu-shepherd
-      # Disks under /mnt (where Settings > Storage mounts new drives and moves folders to), at the
+      # Disks under /mnt (where the Storage page mounts new drives and moves folders to), at the
       # same path, so GPU Shepherd can count and clean up moved folders. rslave: a drive mounted
       # there later shows up without restarting GPU Shepherd.
       - /mnt:/mnt:rslave

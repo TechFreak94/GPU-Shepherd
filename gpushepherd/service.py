@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import (app_updates, auth, host as host_mod, budget, downloads, drives, gpu as gpu_mod, image_updates,
                instance_templates as tpl, logins, model_library, moves, pictures as pics, storage, tuning, updates)
-from . import gpu_unlock, hf_models, nvdriver, tailscale
+from . import gpu_unlock, hf_models, nvdriver, suggested_list, tailscale
 from .config import (AutoAlias, AutoRule, Catalog, CatalogModel, ConfigError, Instance, Settings, Store,
                      VolumeMap, friendly_errors)
 from .connectors import comfyui, instance_url, llamaswap, openwebui
@@ -135,6 +135,7 @@ class Shepherd:
     openwebui_client: object = openwebui.OpenWebUI   # (address, token) -> client; a stand-in in tests
     restarter: object = None            # () -> None: restarts this process (power "restart"); a stand-in in tests
     hf: hf_models.Library | None = None    # suggested models from Hugging Face
+    model_lists: suggested_list.Lists | None = None   # the newest built-in suggested models, from GitHub
 
     def __post_init__(self):
         if self.downloads is None:
@@ -159,6 +160,8 @@ class Shepherd:
             self.image_log = image_updates.Records(self.store.root)
         if self.hf is None:
             self.hf = hf_models.Library(self.store.root)
+        if self.model_lists is None:
+            self.model_lists = suggested_list.Lists(self.store.root)
         if self.restarter is None:
             self.restarter = restart_process
         self._auto_tried: set[tuple[str, str]] = set()     # (instance, version) automatic updates tried
@@ -440,11 +443,12 @@ class Shepherd:
 
     def purge_trash(self, eid: str = "") -> str:
         """Delete one trash entry for good, or all of them ("")."""
-        ids = [eid] if eid else [e.id for e in self.trash.entries(sizes=False)]
+        sizes = {e.id: e.size for e in self.trash.entries()}     # one walk, not one per entry
+        ids = [eid] if eid else list(sizes)
         freed = 0
         for i in ids:
             try:
-                freed += sum(e.size for e in self.trash.entries() if e.id == i)
+                freed += sizes.get(i, 0)
                 self.trash.purge(i)
             except KeyError as err:
                 raise Problem(str(err).strip("'\""), status=404) from err
@@ -481,20 +485,31 @@ class Shepherd:
             if inst.name not in users[inst.image]:
                 users[inst.image].append(inst.name)
         present = self.backend.images(sorted(self._image_candidates(instances)))
+        unreadable = self._unreadable(instances)     # their app data is not left over
         images = [{"image": ref, "size": size, "used_by": sorted(users.get(ref, []))}
                   for ref, size in sorted(present.items())]
         return {"disks": [asdict(d) | {"low": d.low} for d in scan.disks],
                 "folders": [asdict(f) for f in scan.folders],
                 "hidden": scan.hidden,
                 "files": [asdict(f) for f in scan.files],
-                "leftover_folders": [asdict(f) for f in scan.leftover_folders],
+                "leftover_folders": [asdict(f) for f in scan.leftover_folders if f.label not in unreadable],
                 "images": images,
-                "orphans": sorted(st.name for iid, st in states.items() if iid not in instances),
+                "orphans": self._orphans(states, instances),
                 "trash": [asdict(e) | {"age_days": e.age_days} for e in self.trash_entries()],
                 "trash_days": self.store.settings().trash_days,
                 "movable": [asdict(m) | {"size": next((f.size for f in scan.folders if f.path == m.path), None)}
                             for m in self.movable(instances)],
                 "moves": self.move_history()}
+
+    def _unreadable(self, instances: dict[str, Instance]) -> set[str]:
+        """Ids with an instance file that exists but did not load (a hand edit gone wrong): their
+        containers and app data still belong to them."""
+        return {p.stem for p in (self.store.root / "instances").glob("*.yaml")} - set(instances)
+
+    def _orphans(self, states: dict, instances: dict[str, Instance]) -> list[str]:
+        """Containers left without an instance (not ones whose instance file only failed to load)."""
+        unreadable = self._unreadable(instances)
+        return sorted(st.name for iid, st in states.items() if iid not in instances and iid not in unreadable)
 
     # ------------------------------------------------------------------ drives and folders (drives.py)
     def scan_drives(self, mount_new: bool = True) -> list[drives.Drive]:
@@ -739,7 +754,7 @@ class Shepherd:
     def _move(self, rec: moves.Record, job: Job) -> None:
         rec.job, rec.leftover = job.id, rec.dest       # until it is done, the new copy is the one to delete
         self.move_log.put(rec)
-        was, copying = self._all_running(), False
+        was, copying, copied = self._all_running(), False, False
         try:
             self._stop_users(rec.used_by, job)
             job(f"Copying {rec.source} to {rec.dest} ({gb(rec.size)})")
@@ -762,7 +777,16 @@ class Shepherd:
                                    "the copy is not the same as the folder" if code == 5 else
                                    f"the copy failed (exit code {code}); is there room on the new disk?")
             job("Copied: every file is there, with the same size as in the old copy")
-            self._switch(rec.source, rec.dest, job)
+            copying, copied = False, True      # from here on the new copy is kept: apps may already use it
+            try:
+                self._switch(rec.source, rec.dest, job)
+            except BaseException:
+                try:
+                    self._switch(rec.dest, rec.source, job)
+                    job(f"Switched the apps back to {rec.source}")
+                except Exception as back_err:  # noqa: BLE001 - the new copy is kept either way
+                    job(f"Could not switch every app back to {rec.source}: {back_err}")
+                raise
             rec.status, rec.leftover = "done", rec.source
             if not Path(rec.dest).is_dir():
                 job(f"GPU Shepherd itself can't see {rec.dest}, so the Storage and Models pages can't list the "
@@ -771,7 +795,7 @@ class Shepherd:
         except BaseException as err:
             rec.status = "cancelled" if isinstance(err, Cancelled) else "failed"
             rec.error = str(err) or err.__class__.__name__
-            rec.leftover = ""
+            rec.leftover = rec.dest if copied else ""
             if copying:
                 try:
                     self.mover.stop(rec.id)
@@ -804,6 +828,9 @@ class Shepherd:
         rec = self._move_record(mid)
         if rec.status != "done" or rec.leftover != rec.source:
             raise Problem("Only a finished move whose old copy is still there can be moved back.", status=409)
+        if not self._users_of(rec.dest):
+            raise Problem(f"No app uses {rec.dest} any more (it was moved again since), so there is nothing "
+                          "to move back.", status=409)
 
         def back(job: Job) -> None:
             was = self._all_running()
@@ -821,18 +848,27 @@ class Shepherd:
             raise Problem(str(err), "warn", 409) from err
         return f"The apps go back to {rec.source}. The copy at {rec.dest} stays until you delete it."
 
+    def _users_of(self, path: str) -> list[str]:
+        """The instances with a volume in `path`."""
+        instances, _ = self.store.instances()
+        return [i.name for i in instances.values() if any(moves.inside(v.host, path) for v in i.volumes)]
+
     def delete_leftover(self, mid: str) -> str:
         """Delete the copy a move left behind (the old one, or the new one after moving back)."""
         rec = self._move_record(mid)
         path = rec.leftover
         if not path:
             raise Problem("Nothing is left over from that move.", status=409)
-        instances, _ = self.store.instances()
-        users = [i.name for i in instances.values() if any(moves.inside(v.host, path) for v in i.volumes)]
+        users = self._users_of(path)
         if users:
             raise Problem(f"{users[0]} still uses {path}, so it is not deleted.", status=409)
-        if (current := self.jobs.current) and current.id == rec.job:
-            raise Problem("That move is still running.", "warn", 409)
+        if current := self.jobs.current:     # a running move or move back may be about to switch the apps to it
+            raise Problem(f"'{current.title}' is still running: delete it when that is done.", "warn", 409)
+        other = next((r for r in self.move_log.all() if r.id != rec.id and r.status == "done"
+                      and r.leftover == r.source == path and self._users_of(r.dest)), None)
+        if other:
+            raise Problem(f"The move of {other.source} to {other.dest} can still go back to {path}: "
+                          "delete it from that move instead.", status=409)
         try:
             self.mover.stop(rec.id)
             self.mover.remove(path)
@@ -867,7 +903,7 @@ class Shepherd:
     def _downloading(self, instances: dict[str, Instance]) -> set[str]:
         running = {n for n, h in self.backend.helpers(DOWNLOAD_KIND).items() if h.running}
         folders = storage.model_folders(instances, tpl.MODELS_IN_CONTAINER)
-        return {str(Path(m) / s.path(f)) for s in model_library.SUGGESTIONS + self._extra()
+        return {str(Path(m) / s.path(f)) for s in model_library.known() + self._extra()
                 if self.downloads.name(s) in running
                 for f in s.files for m in folders}
 
@@ -916,7 +952,7 @@ class Shepherd:
         return f"Moved the app data folder {name} to the trash."
 
     def remove_orphans(self) -> str:
-        names = self.storage()["orphans"]
+        names = self._orphans(self.backend.states(), self.store.instances()[0])
         for n in names:
             self.backend.remove(n)
         return f"Removed {len(names)} container(s) left without an instance." if names else "Nothing to remove."
@@ -1092,6 +1128,8 @@ class Shepherd:
         t = tpl.get(key)
         m = self.machine()
         if fill_defaults:
+            if answers.get("id") and "appdata_dir" not in answers:    # its own folder, not the default id's
+                answers = answers | {"appdata_dir": str(Path(self.appdata_root()) / str(answers["id"]))}
             answers = tpl.defaults(t, m, self.default_models_dir(m.instances), self.appdata_root()) | answers
             answers["autostart"] = answers.get("autostart") in (True, "true", "on", "1", "yes")
         slot_fields = [f"{x.key}_file" for x in tpl.slots(t)]
@@ -1126,7 +1164,7 @@ class Shepherd:
                     self.downloads.start(s, folder)
                     self.hf.keep(s)
                     out.append(s.name)
-                except ValueError as err:
+                except (ValueError, BackendError) as err:
                     log.warning("not downloading %s: %s", s.key, err)
         return out
 
@@ -1554,6 +1592,9 @@ class Shepherd:
         multi = False
         if m.app == "anythingllm" and running:
             multi = logins.parse_accounts(self._login_script(inst, m))[1]
+        if m.app == "anythingllm" and not running and user and user != logins.SINGLE_USER:
+            raise Problem(f"Start {inst.name} first: accounts with a user name are in its database, which "
+                          "can only be changed while it runs.", status=409)
         if m.app == "anythingllm" and not multi:
             path = self._settings_file(inst)
             if not path:
@@ -1635,12 +1676,18 @@ class Shepherd:
             except Exception as err:  # noqa: BLE001 - measuring must never get in the way
                 log.debug("measuring %s failed: %s", iid, err)
 
-    def start_measuring(self, interval: float = 60.0) -> None:
+    def start_measuring(self, interval: float = 60.0) -> threading.Event:
+        """Measure the running model servers every interval seconds; set the returned event to stop."""
+        stop = threading.Event()
+
         def loop():
-            while True:
-                threading.Event().wait(interval)
-                self.measure()
+            while not stop.wait(interval):
+                try:
+                    self.measure()
+                except Exception as err:  # noqa: BLE001 - measuring must never stop (Docker restarting...)
+                    log.warning("measuring the models failed: %s", getattr(err, "msg", err))
         threading.Thread(target=loop, daemon=True, name="measure").start()
+        return stop
 
     def _suggestions(self, iid: str) -> tuple[Instance, Catalog, list[tuning.Suggestion]]:
         inst, cat = self.server(iid)
@@ -1841,7 +1888,7 @@ class Shepherd:
         linked = self._linked()
         hf = self.hf_picks(m.gpu_mem_gb, m.ram_gb)
         helpers = self.downloads.helpers()        # one Docker listing for the whole list
-        for s in model_library.SUGGESTIONS + linked + hf:
+        for s in model_library.suggestions() + linked + hf:
             f = model_library.fit(s, m.gpu_mem_gb, m.ram_gb)
             st = self.downloads.status(s, folder, helpers)
             out.append({"key": s.key, "name": s.name, "blurb": s.blurb, "uses": list(s.uses), "page": s.page,
@@ -1865,7 +1912,7 @@ class Shepherd:
         models, kept = self.hf.state()
         if not self.store.settings().hf_suggestions:
             models = []
-        return hf_models.picks(models, kept, gpu_mem_gb, ram_gb, model_library.SUGGESTIONS + self._linked())
+        return hf_models.picks(models, kept, gpu_mem_gb, ram_gb, model_library.known() + self._linked())
 
     def _extra(self) -> tuple[model_library.Suggestion, ...]:
         """Every suggestion besides the built-in ones: added from a link, and from Hugging Face."""
@@ -1884,10 +1931,16 @@ class Shepherd:
                 else "Could not reach Hugging Face; the last list (or the built-in picks) stays.")
 
     def watch_hf_models(self, interval: float = 600.0, first: float = 30.0) -> None:
-        """Refresh the Hugging Face list about once a day, while the setting is on."""
+        """Refresh the Hugging Face list about once a day, while the setting is on, and the built-in
+        suggestions from the branch this install follows (suggested_list.py)."""
         def loop():
             threading.Event().wait(first)
             while True:
+                try:
+                    if self.model_lists.due():
+                        self.refresh_model_list()
+                except Exception as err:  # noqa: BLE001 - watching must never stop
+                    log.warning("Suggested models list: %s", err)
                 try:
                     if self.store.settings().hf_suggestions and self.hf.due():
                         self.hf.refresh()
@@ -1895,6 +1948,11 @@ class Shepherd:
                     log.warning("Hugging Face model list: %s", err)
                 threading.Event().wait(interval)
         threading.Thread(target=loop, daemon=True, name="hf-models").start()
+
+    def refresh_model_list(self) -> bool:
+        """Fetch the newest suggested models list from the repository and branch this install follows."""
+        u = updates.status(self.store.root)
+        return self.model_lists.refresh(u.github, u.branch or str(u.running.get("branch") or ""))
 
     @checked
     def set_hf_suggestions(self, on: bool) -> str:
@@ -1930,7 +1988,7 @@ class Shepherd:
         if same:
             key = str(same.get("key"))       # the same link again
         else:
-            taken = {x.key for x in model_library.SUGGESTIONS + self._extra()}
+            taken = {x.key for x in model_library.known() + self._extra()}
             key = tpl.free_id(s.key, taken)
             sizes = (_remote_gb(s.model.url), _remote_gb(s.mmproj.url) if s.mmproj else 0)
             m = self.machine()
@@ -1968,6 +2026,8 @@ class Shepherd:
             return msg
         except ValueError as err:
             raise Problem(str(err), "warn", 507) from err
+        except BackendError as err:
+            raise Problem(f"Could not start the download: {err}", status=500) from err
 
     def cancel_download(self, iid: str, key: str) -> str:
         self.server(iid)
@@ -1995,6 +2055,10 @@ class Shepherd:
             self.downloads.delete_files(folder, [s.path(x) for x in s.files])
         except BackendError as err:
             raise Problem(f"Could not delete the files: {err}", status=500) from err
+        try:                    # the finished download helper would still say "Downloaded"
+            self.downloads.cancel(s)
+        except BackendError as err:
+            log.warning("could not remove the download helper of %s: %s", s.key, err)
         return f"Deleted {s.name} from disk."
 
     @checked
@@ -2117,7 +2181,8 @@ class Shepherd:
         return "Auto tags saved."
 
     # ------------------------------------------------------------------ settings
-    def set_containers(self, bind_address: str | None = None, network: str | None = None) -> str:
+    def check_containers(self, bind_address: str | None = None, network: str | None = None) -> tuple[str, str]:
+        """The bind address and Docker network set_containers would save (None keeps the current one)."""
         s = self.store.settings()
         bind = s.bind_address if bind_address is None else str(bind_address).strip()
         net = s.network if network is None else str(network).strip()
@@ -2127,6 +2192,11 @@ class Shepherd:
             raise Problem("Bind address must be an IP address, e.g. 0.0.0.0") from err
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$", net):
             raise Problem("Invalid Docker network name.")
+        return bind, net
+
+    def set_containers(self, bind_address: str | None = None, network: str | None = None) -> str:
+        bind, net = self.check_containers(bind_address, network)
+        s = self.store.settings()
         s.bind_address, s.network = bind, net
         self.store.save_settings(s)
         return "Saved. Restart instances to apply."

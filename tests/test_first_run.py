@@ -56,7 +56,7 @@ def test_download_starts_helpers(tmp_path):
     assert first_run.download(made, dl, want=False) == []
     started = first_run.download(made, dl, want=True)
     assert len(started) == 3
-    s = next(s for s in model_library.SUGGESTIONS if s.key == "qwen3.5-9b")
+    s = next(s for s in model_library.suggestions() if s.key == "qwen3.5-9b")
     deadline = time.time() + 5
     while dl.status(s, made.models_dir).state == "starting" and time.time() < deadline:
         time.sleep(0.05)

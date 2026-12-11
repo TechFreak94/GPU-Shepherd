@@ -66,7 +66,7 @@ client that only runs local (stdio) servers can reach it through a bridge such a
 |---|---|
 | GPUs, instances, logs, jobs, App Center, models, disk space, updates (read) | Passwords and the API token |
 | Start, stop, restart (plans that affect other apps need your OK) | Reboot and shutdown |
-| Call off a change, or stop without waiting for running work; reorder the GPU priority | Remote access, tensor unlock |
+| Call off a change, or stop without waiting for running work; reorder the GPU priority | Remote access, tensor unlock, the community NVIDIA driver |
 | Install an app, add or download a model, load or unload one | Deleting instances, models, files; the trash |
 | Apply app updates and image updates; update GPU Shepherd | Moving storage, mounting drives, settings |
 

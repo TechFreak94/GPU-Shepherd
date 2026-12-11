@@ -230,9 +230,11 @@ def choose(cand: dict, gpu_mem_gb: list[float], ram_gb: float) -> tuple[ml.Sugge
 
 
 def picks(cands: list[dict], kept: dict[str, dict], gpu_mem_gb: list[float], ram_gb: float,
-          known: tuple[ml.Suggestion, ...] = ml.SUGGESTIONS, shown: int = SHOWN) -> tuple[ml.Suggestion, ...]:
+          known: tuple[ml.Suggestion, ...] | None = None, shown: int = SHOWN) -> tuple[ml.Suggestion, ...]:
     """The Hugging Face models to offer on this machine: the ones kept (added or downloaded before,
-    in the file they got), then the trending ones that run well here and aren't a built-in pick."""
+    in the file they got), then the trending ones that run well here and aren't a built-in pick
+    (nor one a newer built-in pick replaced)."""
+    known = ml.known() if known is None else known
     taken_pages = {s.page.lower() for s in known}
     taken_names = {base_name(s.page) for s in known if s.page.startswith(ml.HF)}
     out: list[ml.Suggestion] = []
@@ -298,7 +300,10 @@ class Library:
         now = now or time.time()
         with self._lock:
             d = self._read()
-            return now - d["checked"] >= REFRESH_HOURS * 3600 and now - d["tried"] >= RETRY_HOURS * 3600
+        # a time after now was saved while the clock was ahead: don't wait for the clock to pass it
+        checked = d["checked"] if d["checked"] <= now else 0.0
+        tried = d["tried"] if d["tried"] <= now else 0.0
+        return now - checked >= REFRESH_HOURS * 3600 and now - tried >= RETRY_HOURS * 3600
 
     def refresh(self) -> int:
         """Ask Hugging Face again; the last list stays when that fails. Returns how many it found."""

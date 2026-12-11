@@ -1,4 +1,10 @@
-"""Web UI (FastAPI + Jinja2 + htmx). Server-rendered pages; htmx swaps in fragments."""
+"""Web UI (FastAPI + Jinja2 + htmx). Server-rendered pages; htmx swaps in fragments.
+
+create_app() also mounts the JSON API (api.py) and the MCP server (mcp.py), and its Guard
+middleware checks every request: a login for the pages (state changes only with htmx's HX-Request
+header, so no cross-site form can make one), and the API token, the agent token (MCP only) or, for
+GETs, a login under /api/v1.
+"""
 from __future__ import annotations
 
 import functools
@@ -696,7 +702,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         suggested = [(s, fit, [sl for sl in tpl.slots(t) if sl.key in s.uses],
                       f"{tpl.MODELS_IN_CONTAINER}/{s.path(s.model)}" in have)
                      for s, fit in sorted(((s, model_library.fit(s, tpl.gpu_mem_gb(t, m), m.ram_gb))
-                                           for s in model_library.SUGGESTIONS + m.suggestions if keys & set(s.uses)),
+                                           for s in model_library.suggestions() + m.suggestions if keys & set(s.uses)),
                                           key=lambda x: x[1].rank)] if wants_files else []
         return page(request, "instance_guided.html", status=status, t=t, f=f, error=error, files=files,
                     suggested=suggested, models_root=tpl.MODELS_IN_CONTAINER,
@@ -1084,7 +1090,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     @app.get("/ui/credits", response_class=HTMLResponse)
     def credits_dialog(request: Request):
         apps = [t for t in tpl.TEMPLATES if t.license]
-        return page(request, "partials/credits.html", credits=credits, apps=apps, models=model_library.SUGGESTIONS)
+        return page(request, "partials/credits.html", credits=credits, apps=apps, models=model_library.suggestions())
 
     @app.get("/ui/app-updates", response_class=HTMLResponse)
     def app_updates_dialog(request: Request):
@@ -1567,8 +1573,17 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     if autostart if autostart is not None else os.environ.get("SHEPHERD_AUTOSTART", "1") == "1":
         try:
             p = engine.autostart_plan()
-            if not p.error and not p.is_noop:
-                jobs.submit("Autostart", lambda job: engine.execute(p, job, job))
+            if p.error:
+                log.warning("autostart skipped: %s", p.error)
+            else:
+                if left := engine.autostart_left_out(p):
+                    log.warning("autostart: not starting %s (no GPU for it); start it from the dashboard",
+                                ", ".join(left))
+                if p.on_cpu:
+                    log.warning("autostart: %s will run on the CPU (no GPU free for it%s)", ", ".join(p.on_cpu),
+                                "; the GPUs can't be read right now" if engine.snapshot().gpu_error else "")
+                if not p.is_noop:
+                    jobs.submit("Autostart", lambda job: engine.execute(p, job, job))
         except Exception as err:  # noqa: BLE001
             log.warning("autostart skipped: %s", err)
     if autostart is not False:            # tests turn the background work off

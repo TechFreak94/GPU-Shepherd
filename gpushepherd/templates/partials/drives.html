@@ -1,4 +1,7 @@
-{# The machine's drives. Polled, so a drive that is attached shows up (and is mounted) within seconds. #}
+{# The machine's drives. Polled, so a drive that is attached shows up (and is mounted) within seconds.
+   The folder picker's copy has its own id (the Storage page has the other one too); app.js removes it
+   when the picker closes, which stops its poll. #}
+{% set drives_id = "pick-drives" if picking else "drives" %}
 {% macro row(d, nested=False) %}
   <div class="drive-row{{ ' drive-part' if nested }}">
     <div>{% if nested %}<span class="mono">{{ d.device }}</span>{% else %}<strong>{{ d.name }}</strong>{% endif %}
@@ -11,7 +14,7 @@
     </div>
     <div class="actions" style="margin:0">
       {% if d.state in ("ready", "failed") %}
-      <button type="button" class="small" hx-post="/storage/drives/mount" hx-target="#drives" hx-swap="outerHTML"
+      <button type="button" class="small" hx-post="/storage/drives/mount" hx-target="#{{ drives_id }}" hx-swap="outerHTML"
         hx-vals='{{ {"device": d.device, "source": source, "picking": "1" if picking else ""}|tojson }}'>{{ "Try again" if d.state == "failed" else "Mount" }}</button>
       {% elif picking and d.state == "mounted" and not d.system and d.mountpoint.startswith("/") %}
       <button type="button" class="small" hx-get="/storage/tree?root=1&path={{ d.mountpoint|urlencode }}&source={{ source|urlencode }}"
@@ -20,8 +23,8 @@
     </div>
   </div>
 {% endmacro %}
-<div id="drives" hx-get="/storage/drives?source={{ source|urlencode }}{{ '&picking=1' if picking }}"
-  hx-trigger="{% if picking %}every 5s [document.getElementById('modal').open]{% else %}every 10s{% endif %}" hx-swap="outerHTML">
+<div id="{{ drives_id }}" hx-get="/storage/drives?source={{ source|urlencode }}{{ '&picking=1' if picking }}"
+  hx-trigger="{{ 'every 5s' if picking else 'every 10s' }}" hx-swap="outerHTML">
   {% if drives_error %}<p class="muted small" style="margin:0">{{ drives_error }}</p>
   {% else %}
 {% for g in found|by_disk %}

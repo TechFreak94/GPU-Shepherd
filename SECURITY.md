@@ -58,6 +58,10 @@ Knowing the design helps decide what is and isn't a vulnerability.
   `.git` folder, mode 0600, and is never logged. So whoever controls the repository you update
   from controls the code that runs as root on your machine: install from the official repository
   or your own fork, and treat who has write access to it accordingly.
+- **Suggested models list.** About once a day GPU Shepherd fetches `gpushepherd/suggested_models.json`
+  from the GitHub repository and branch it was installed from, so whoever controls that branch also
+  chooses which models it suggests. Only `.gguf` files on Hugging Face are accepted from it, and
+  nothing is downloaded until you pick a model.
 - **Release images.** Each release publishes a container image to `ghcr.io`. Pin
   `SHEPHERD_VERSION` to a release if you want updates only when you choose.
 - **Apps and models.** Apps and models are downloaded from their own publishers' registries and

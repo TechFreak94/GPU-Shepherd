@@ -35,8 +35,8 @@ installer offers it, or run `sudo ./update.sh --enable-dashboard-updates` once).
 in a container and can't update itself from inside it. Without the service, the dashboard still
 shows your version and the changelog, and tells you which command to run. From a terminal,
 `sudo ./update.sh` shows the same version and changes, and `--check` only looks. The same service setup
-also installs the one for the experimental [tensor unlock](advanced.md#tensor-unlock), and each update
-brings in its latest version.
+also installs the ones for the experimental [tensor unlock](advanced.md#tensor-unlock) and
+[community NVIDIA driver](advanced.md#community-nvidia-driver), and each update brings in their latest versions.
 
 ## Private repository
 

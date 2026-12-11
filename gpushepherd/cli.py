@@ -489,7 +489,7 @@ def cmd_models(args, c: Client) -> int:
                 offload.pop(int(n), None)
                 continue
             rule = offload.setdefault(int(n), {"min_gpus": int(n), "gpu_layers": None, "cpu_moe": 0})
-            rule[field[0]] = (int(value) if value.strip() else (None if field[0] == "gpu_layers" else 0))
+            rule[field[0]] = (typed(value.strip(), 0) if value.strip() else (None if field[0] == "gpu_layers" else 0))
         m = apply_pairs(m, changes) | {"offload": sorted(offload.values(), key=lambda r: r["min_gpus"])}
         out(args, c.call("PUT", f"{base}/models/{args.model}", m))
     elif a == "delete":

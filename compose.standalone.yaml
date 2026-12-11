@@ -4,12 +4,12 @@
 #   mkdir gpu-shepherd && cd gpu-shepherd
 #   save this file there as compose.yaml
 #   sudo docker compose up -d
-#   sudo docker compose logs gpu-shepherd | grep "First start"   # the generated admin password
+#   sudo docker compose logs gpu-shepherd | grep "First start"   # where the generated admin password is
 #
-# Open http://<server>:8090 and log in as "admin" (the password is also saved in
-# INITIAL_PASSWORD.txt in the data folder). On the first start it sets up the Starter preset (an
-# Llama Swap, ComfyUI and Open WebUI; nothing starts until you press Start) and downloads its
-# models (about 15 GB) in the background. Addresses and logins: PRESET_NOTES.txt in the data folder.
+# Open http://<server>:8090 and log in as "admin" with the password saved in INITIAL_PASSWORD.txt
+# in the data folder (sudo cat it; it is never written to the log). On the first start it sets up
+# the Starter preset (a Llama Swap, ComfyUI and Open WebUI; nothing starts until you press Start)
+# and downloads its models (about 15 GB) in the background. Addresses and logins: PRESET_NOTES.txt in the data folder.
 #
 # To change any of this, put it in a .env file next to this one instead of editing it, for example:
 #
@@ -60,7 +60,7 @@ services:
       - ${SHEPHERD_DATA_DIR:-/opt/gpu-shepherd}:${SHEPHERD_DATA_DIR:-/opt/gpu-shepherd}
       # The models folder, also at the same path; downloads go here.
       - ${SHEPHERD_MODELS_DIR:-${SHEPHERD_DATA_DIR:-/opt/gpu-shepherd}/models}:${SHEPHERD_MODELS_DIR:-${SHEPHERD_DATA_DIR:-/opt/gpu-shepherd}/models}
-      # Disks under /mnt (where Settings > Storage mounts new drives and moves folders to), at the
+      # Disks under /mnt (where the Storage page mounts new drives and moves folders to), at the
       # same path, so GPU Shepherd can count and clean up moved folders. rslave: a drive mounted
       # there later shows up without restarting GPU Shepherd.
       - /mnt:/mnt:rslave

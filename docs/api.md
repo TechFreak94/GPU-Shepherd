@@ -113,7 +113,7 @@ For instances of kind `llama-swap`.
 
 | Request | What it does |
 |---|---|
-| `GET /api/v1/instances/{id}/models` | `models`, `auto_aliases`, `settings` (`threads`, `llama_server`, `health_timeout`, `api_key`), `loaded` (model → state), `loading`, and the .gguf `files` it can see. |
+| `GET /api/v1/instances/{id}/models` | `models`, `auto_aliases`, `settings` (`threads`, `llama_server`, `health_timeout`, `fit_gpus`, `auto_tune`, `api_key`), `loaded` (model → state), `loading`, and the .gguf `files` it can see. |
 | `PUT /api/v1/instances/{id}/models/{model}` | Add (`201`) or replace (`200`) a model. The body is the model as in the catalogue (`file` is required); a different `id` in the body renames it, and auto tags follow. |
 | `DELETE /api/v1/instances/{id}/models/{model}` | Remove it (`409` while an auto tag points at it). `?files=true` also deletes its files from disk (`409` while it is loaded; files another model uses are kept). |
 | `GET /api/v1/instances/{id}/suggestions` | The [suggested models](advanced.md#suggested-models), best fit first: `key`, `name`, `uses`, `fits` and `fit` (how it fits this machine), `state` (`ready`, `downloading`, `starting`, `failed`, `missing`), `status`, `pct`, `in_catalog`, and its `files` with their URLs. |
@@ -234,12 +234,13 @@ buttons (see [Updating from the dashboard](cli.md#updating-from-the-dashboard)).
 ## AI agents (MCP)
 
 `POST /api/v1/mcp` is an [MCP](https://modelcontextprotocol.io) server (Streamable HTTP, plain JSON
-answers) for AI agents such as Claude Code, OpenCode or Cursor. It needs the API token like any change.
+answers) for AI agents such as Claude Code, OpenCode or Cursor. It takes the API token, or an agent token
+(`POST /api/v1/agent-token`) that works nowhere else.
 Its tools are fixed calls to the endpoints above: reading state, instances, logs, jobs, apps, models,
 storage and updates; starting, stopping and restarting (a plan that affects other instances answers
 `needs_confirm` until the agent sends `confirm`); the priority order; installing apps; adding,
 loading and unloading models; and app, image and GPU Shepherd updates. Passwords, the token, power, remote access, tensor
-unlock, deleting and storage moves are left out. Setup, and the Claude Code plugin:
+unlock, the community NVIDIA driver, deleting and storage moves are left out. Setup, and the Claude Code plugin:
 [agent-plugin](../agent-plugin/README.md).
 
 ## Examples

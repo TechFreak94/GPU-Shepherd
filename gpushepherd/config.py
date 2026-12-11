@@ -7,9 +7,12 @@ Layout of the data directory (SHEPHERD_DATA_DIR):
     catalogs/<id>.yaml         model catalogue for each model-server instance
     linked-models.yaml         models added from a link on a Models page (listed with the suggested ones)
     hf-models.json             models trending on Hugging Face, refreshed daily (suggested when they fit)
+    suggested-models.json      the suggested models list last fetched from GitHub (suggested_list.py)
     generated/<id>/...         files the app renders for containers (do not edit)
     appdata/<app>/...          each app's own data, mounted into its container
     api-token                  the JSON API's token (auth.py); INITIAL_PASSWORD.txt until it is changed
+    agent-token.sha256         hash of the AI agents' MCP-only token, when one was made (auth.py)
+    .first-run-done            marker: the first-run preset was already created (first_run.py)
     state/*.yaml               what the app learned: measured memory and speed, tuning decisions, image
                                checks, drives it mounted, folder moves (budget, tuning, image_updates,
                                drives, moves)
@@ -463,6 +466,8 @@ def _load(path: Path, cls):
         raw = _read_yaml(path)
     except yaml.YAMLError as err:
         raise ConfigError(f"{path.name}: not valid YAML ({err})") from err
+    except (OSError, UnicodeDecodeError) as err:   # not UTF-8, not ours to read, gone meanwhile
+        raise ConfigError(f"{path.name}: can't be read ({err})") from err
     try:
         return cls.model_validate(raw)
     except ValidationError as err:

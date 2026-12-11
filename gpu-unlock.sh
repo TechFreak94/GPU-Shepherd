@@ -135,9 +135,16 @@ fi
 #   status.json  written here after every action and at boot (see write_status)
 #   request      written by the dashboard: line 1 check/install/set/uninstall, line 2 the cards
 #   log.txt      the output of the last action the dashboard asked for
+#
+# compose.yaml's data folder (KEY: value or - KEY=value, with or without quotes or a trailing
+# comment), read the same way as in update.sh. Empty when not found.
+compose_data_dir() {
+    sed -n -E "s/^[[:space:]]*(-[[:space:]]*)?[\"']?SHEPHERD_DATA_DIR[[:space:]]*[:=][[:space:]]*//p" "$1" | head -n 1 |
+        sed -E "s/[[:space:]]+#.*\$//; s/[[:space:]]+\$//; s/^[\"']//; s/[\"']\$//"
+}
 DATA_DIR=""
 if [ -f "$HERE/compose.yaml" ]; then
-    DATA_DIR=$(sed -n 's/^ *SHEPHERD_DATA_DIR: *//p' "$HERE/compose.yaml" | head -n 1)
+    DATA_DIR=$(compose_data_dir "$HERE/compose.yaml")
 fi
 DATA_DIR=${DATA_DIR:-/opt/gpu-shepherd}
 SHARED="$DATA_DIR/gpu-unlock"
@@ -288,6 +295,8 @@ fail() {
 write_cmdline() {   # write_cmdline CARDS (empty: remove it)
     case "$(bootloader)" in
         grub)
+            local prev=""
+            [ ! -f "$GRUB_DROPIN" ] || prev=$(cat "$GRUB_DROPIN")
             if [ -n "$1" ]; then
                 mkdir -p "$(dirname "$GRUB_DROPIN")"
                 cat >"$GRUB_DROPIN" <<EOF
@@ -299,7 +308,15 @@ EOF
                 rm -f "$GRUB_DROPIN"
             fi
             info "Updating the boot menu"
-            update-grub >/dev/null 2>&1 || fail "update-grub failed: run it yourself to see why"
+            if ! update-grub >/dev/null 2>&1; then
+                # Turning it on failed: put the drop-in back as it was. Left in place, the next
+                # update-grub (a kernel update is enough) would turn the unlock on with the safety
+                # state still off, so no boot check. Turning it off keeps the drop-in removed.
+                if [ -n "$1" ]; then
+                    if [ -n "$prev" ]; then printf '%s\n' "$prev" >"$GRUB_DROPIN"; else rm -f "$GRUB_DROPIN"; fi
+                fi
+                fail "update-grub failed: run it yourself to see why"
+            fi
             ;;
         grubby)
             grubby --update-kernel=ALL --remove-args=gpu_unlock.targets >/dev/null 2>&1 || true

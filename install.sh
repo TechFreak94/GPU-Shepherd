@@ -478,14 +478,25 @@ fi
 
 # --------------------------------------------------------------------------- settings
 
+# compose.yaml values: the data folder (KEY: value or - KEY=value, with or without quotes or a
+# trailing comment) and the host port mapped to 8090 ("9000:8090", 9000:8090, "127.0.0.1:9000:8090",
+# "9000:8090/tcp"). Empty when not found.
+compose_data_dir() {
+    sed -n -E "s/^[[:space:]]*(-[[:space:]]*)?[\"']?SHEPHERD_DATA_DIR[[:space:]]*[:=][[:space:]]*//p" "$1" | head -n 1 |
+        sed -E "s/[[:space:]]+#.*\$//; s/[[:space:]]+\$//; s/^[\"']//; s/[\"']\$//"
+}
+compose_port() {
+    sed -n -E "s/^[[:space:]]*-[[:space:]]*[\"']?([0-9.]+:|\\[[0-9a-fA-F:]*\\]:)?([0-9]+):8090(\\/tcp)?[\"']?([[:space:]].*)?\$/\\2/p" "$1" | head -n 1
+}
+
 if [ "$HAS_COMPOSE_FILE" -eq 1 ]; then
     # compose.yaml already holds the folders and port; don't ask for values that would be ignored.
     if [ -n "$DATA_DIR$PORT$MODELS_DIR" ]; then
         warn "compose.yaml already exists, so --data-dir/--port/--models-dir are ignored.
          Delete compose.yaml to have it written again with new values."
     fi
-    DATA_DIR=$(sed -n 's/^ *SHEPHERD_DATA_DIR: *//p' "$HERE/compose.yaml" | head -n 1)
-    PORT=$(sed -n 's/^ *- *"\([0-9]*\):8090".*/\1/p' "$HERE/compose.yaml" | head -n 1)
+    DATA_DIR=$(compose_data_dir "$HERE/compose.yaml")
+    PORT=$(compose_port "$HERE/compose.yaml")
     DATA_DIR=${DATA_DIR:-$DEFAULT_DATA_DIR}
     PORT=${PORT:-$DEFAULT_PORT}
 else
