@@ -198,6 +198,13 @@ def cmd_status(args, c: Client) -> int:
         print(f"CPU {h['cpu_pct']}% of {h['cpu_threads']} threads · RAM {gb(h['mem_used'])} of {gb(h['mem_total'])}")
         if s.get("gpu_error"):
             print(f"GPUs: {s['gpu_error']}")
+        drv = s.get("nvidia_driver") or {}
+        if drv.get("restart_needed"):
+            print(f"NVIDIA driver updated to {drv['installed']} but {drv['loaded']} is still loaded: "
+                  "restart the machine before GPU apps can start")
+        elif drv.get("updates_waiting"):
+            print(f"NVIDIA driver updates waiting ({len(drv['updates_waiting'])} packages): "
+                  "install them when a restart suits you (sudo apt upgrade, then restart)")
         for g in s["gpus"]:
             print(f"GPU {g['index']}  {g['name']}  {g['mem_used'] / 1024:.1f}/{g['mem_total'] / 1024:.1f} GB  "
                   f"{g['util']:.0f}%  {', '.join(g['users']) or 'free'}")

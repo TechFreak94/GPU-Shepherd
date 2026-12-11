@@ -72,6 +72,10 @@ rebuild GPU Shepherd.
   --enable-dashboard-updates   install a systemd service so the dashboard can check for updates
                                daily and update when you press its button
   --disable-dashboard-updates  remove that service again
+  --driver-auto-updates hold|allow
+                               Debian/Ubuntu: hold the NVIDIA driver out of unattended-upgrades (the
+                               default, so an automatic update can't stop GPU apps until a restart),
+                               or let it update the driver again
   --gpu-links                  only make sure NVIDIA GPUs stay in containers through a systemd reload
                                (/dev/char links, now and at every boot); every run does this too
   -q, --quiet                  print less
@@ -156,6 +160,91 @@ reload_units() {   # only after a unit file changed or went away
     UNITS_CHANGED=0
 }
 
+json_str() {   # a JSON string literal
+    local s=${1//\\/\\\\}
+    s=${s//\"/\\\"}; s=${s//$'\t'/ }; s=${s//$'\r'/}; s=${s//$'\n'/\\n}
+    s=${s//[[:cntrl:]]/}                 # any other control character would make the file unreadable as JSON
+    printf '"%s"' "$s"
+}
+
+# Automatic NVIDIA driver updates. If unattended-upgrades replaces the driver's libraries while the
+# old kernel module is still loaded, every GPU app that starts afterwards fails with "Driver/library
+# version mismatch" until the machine restarts. So on Debian and Ubuntu, unattended-upgrades is told
+# to leave the NVIDIA driver alone (every other update stays automatic); you install driver updates
+# with `sudo apt upgrade` when a restart suits you, and the dashboard says when some are waiting.
+# Where the driver comes as Ubuntu's ready-built modules (linux-modules-nvidia-*), new kernels wait
+# too: a new kernel brings the newer driver's module, so after a reboot it wouldn't match the held
+# libraries. The file is only written when it is missing, so --driver-auto-updates allow (which
+# leaves it without rules) is kept; delete the file and the next run puts the hold back.
+DRIVER_HOLD=$T/etc/apt/apt.conf.d/51gpu-shepherd-nvidia
+DRIVER_AUTO=""          # --driver-auto-updates hold|allow
+NVIDIA_PKG='^(?!(lib)?nvidia-container).*(nvidia|libcuda|libnvcuvid|libnvoptix)'
+nvidia_debs() {   # the installed NVIDIA driver packages (not the Container Toolkit), one per line
+    have dpkg-query || return 0
+    dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null |
+        awk '$1 == "ii" && $2 ~ /nvidia|libcuda|libnvcuvid|libnvoptix/ && $2 !~ /^(lib)?nvidia-container/ { print $2 }'
+}
+driver_hold_active() { [ -f "$DRIVER_HOLD" ] && grep -q '^Unattended-Upgrade::Package-Blacklist' "$DRIVER_HOLD"; }
+hold_driver_updates() {   # hold_driver_updates [hold|allow]: write the unattended-upgrades rules
+    local mode=${1:-hold} debs
+    { [ "$(id -u)" -eq 0 ] || [ -n "$T" ]; } && [ -d "$T/etc/apt/apt.conf.d" ] || return 0
+    if [ -z "${1:-}" ]; then          # the automatic run: only once, and only with an NVIDIA driver from apt
+        [ ! -e "$DRIVER_HOLD" ] || return 0
+        debs=$(nvidia_debs)
+        [ -n "$debs" ] || return 0
+    else
+        debs=$(nvidia_debs)
+    fi
+    {
+        echo "// Written by GPU Shepherd ($HERE/update.sh)."
+        if [ "$mode" = allow ]; then
+            echo "// You chose to let unattended-upgrades update the NVIDIA driver (--driver-auto-updates allow)."
+            echo "// GPU apps then stop working after such an update until the machine restarts."
+            echo "// Hold driver updates again with: sudo $HERE/update.sh --driver-auto-updates hold"
+        else
+            echo "// unattended-upgrades leaves the NVIDIA driver alone: replacing it while the old one is loaded"
+            echo "// stops every GPU app until a restart. Install driver updates when a restart suits you:"
+            echo "// sudo apt upgrade, then restart. Undo: sudo $HERE/update.sh --driver-auto-updates allow"
+            echo "// (deleting this file only lasts until the next update)."
+            echo "Unattended-Upgrade::Package-Blacklist {"
+            echo "    \"$NVIDIA_PKG\";"
+            if grep -q '^linux-modules-nvidia-' <<<"$debs"; then
+                echo "    // ready-built driver modules: a new kernel brings the new driver's module, so it waits too"
+                echo "    \"^linux-(image|headers|modules|objects|signatures|generic|lowlatency|virtual|oem)\";"
+            fi
+            echo "};"
+        fi
+    } >"$DRIVER_HOLD.tmp" && mv -f "$DRIVER_HOLD.tmp" "$DRIVER_HOLD" || { rm -f "$DRIVER_HOLD.tmp"; return 0; }
+    [ -n "${1:-}" ] || info "Automatic updates now leave the NVIDIA driver alone, so they can't stop GPU apps until a
+    restart. Install driver updates when a restart suits you (sudo apt upgrade, then restart); the dashboard
+    says when some are waiting. To let them update it anyway: sudo $HERE/update.sh --driver-auto-updates allow"
+}
+
+# What the dashboard shows about the NVIDIA driver, in <data dir>/update/driver.json: the version
+# of the loaded kernel module, the version of the installed libraries (different: restart needed),
+# whether automatic driver updates are held, and the held updates waiting to be installed.
+write_driver_status() {
+    nvidia_host && [ -d "$DATA_DIR" ] || return 0
+    local loaded="" installed="" lib waiting="" first=1 p
+    loaded=$(head -n 1 "$T/proc/driver/nvidia/version" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true)
+    lib=$(ldconfig -p 2>/dev/null | awk '/libnvidia-ml\.so\.1 / { print $NF; exit }' || true)
+    [ -z "$lib" ] || lib=$(readlink -f "$lib" 2>/dev/null || echo "$lib")
+    installed=$(sed -n 's/.*libnvidia-ml\.so\.\([0-9][0-9.]*[0-9]\)$/\1/p' <<<"$lib")
+    if driver_hold_active && have apt; then
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            [ "$first" -eq 1 ] || waiting+=","
+            first=0; waiting+=$(json_str "$p")
+        done < <(apt list --upgradable 2>/dev/null | sed -n 's|^\([^/ ]*\)/.*|\1|p' |
+                 grep -E 'nvidia|libcuda|libnvcuvid|libnvoptix' | grep -vE '^(lib)?nvidia-container' || true)
+    fi
+    mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+    printf '{"checked_at":%s,"loaded":%s,"installed":%s,"held":%s,"waiting":[%s]}\n' \
+        "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" "$(json_str "$loaded")" "$(json_str "$installed")" \
+        "$(driver_hold_active && echo true || echo false)" "$waiting" >"$STATE_DIR/driver.json.tmp" &&
+        mv -f "$STATE_DIR/driver.json.tmp" "$STATE_DIR/driver.json" || true
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --check)        CHECK=1; shift ;;
@@ -173,6 +262,8 @@ while [ $# -gt 0 ]; do
         --from-dashboard) FROM_DASHBOARD=1; ASSUME_YES=1; shift ;;
         --finish)       FINISH="${2:?}"; shift 2 ;;
         --gpu-links)    GPU_LINKS=1; shift ;;
+        --driver-auto-updates) DRIVER_AUTO="${2:-}"; shift $(( $# > 1 ? 2 : 1 ))
+                        case "$DRIVER_AUTO" in hold|allow) ;; *) err "--driver-auto-updates needs hold or allow"; exit 1 ;; esac ;;
         -q|--quiet)     QUIET=1; shift ;;
         -h|--help)      usage; exit 0 ;;
         *)              usage >&2; err "unknown option: $1"; exit 1 ;;
@@ -210,13 +301,26 @@ SAVED_IMAGE_FILE="$STATE_DIR/previous-image"
 PREV_BRANCH_FILE="$STATE_DIR/previous-branch"   # "branch commit" the clone was on before --branch switched it
 
 # Docker is root-equivalent, so this needs root unless you can already use docker.
-if [ "$(id -u)" -ne 0 ] && { [ -n "$SERVICE" ] || ! docker info >/dev/null 2>&1; }; then
+if [ "$(id -u)" -ne 0 ] && { [ -n "$SERVICE" ] || [ -n "$DRIVER_AUTO" ] || ! docker info >/dev/null 2>&1; }; then
     have sudo || { err "run this as root"; exit 1; }
     exec sudo -- "$HERE/$(basename "$0")" "${ARGS[@]}"
 fi
 
 # Every run (the daily check too) keeps the NVIDIA /dev/char links in place: see keep_gpus_after_boot.
 keep_gpus_after_boot
+# ...and keeps automatic updates from swapping the NVIDIA driver under running apps (see hold_driver_updates).
+if [ -n "$DRIVER_AUTO" ]; then
+    [ -n "$(nvidia_debs)" ] || { err "no NVIDIA driver installed with apt here: nothing to hold"; exit 1; }
+    hold_driver_updates "$DRIVER_AUTO"
+    write_driver_status
+    if [ "$DRIVER_AUTO" = hold ]; then say "unattended-upgrades now leaves the NVIDIA driver alone ($DRIVER_HOLD).
+    Install driver updates when a restart suits you: sudo apt upgrade, then restart."
+    else say "unattended-upgrades may update the NVIDIA driver again; GPU apps stop working after such an
+    update until the machine restarts. Hold it again with: sudo $HERE/update.sh --driver-auto-updates hold"; fi
+    exit 0
+fi
+hold_driver_updates
+write_driver_status
 if [ "$GPU_LINKS" -eq 1 ]; then
     if nvidia_host; then say "NVIDIA GPUs stay in containers through a systemd reload (/dev/char links, $LINKS_UNIT)"
     else info "No NVIDIA driver and Container Toolkit here (or WSL2): no /dev/char links needed"; fi
@@ -260,12 +364,6 @@ ask_yes() {   # ask_yes "question" - returns 0 for yes; --yes answers yes
 
 # --------------------------------------------------------------------------- status for the dashboard
 
-json_str() {   # a JSON string literal
-    local s=${1//\\/\\\\}
-    s=${s//\"/\\\"}; s=${s//$'\t'/ }; s=${s//$'\r'/}; s=${s//$'\n'/\\n}
-    s=${s//[[:cntrl:]]/}                 # any other control character would make the file unreadable as JSON
-    printf '"%s"' "$s"
-}
 service_enabled() { have systemctl && systemctl is-enabled --quiet "$UNIT.path" 2>/dev/null; }
 # The dashboard's (experimental) gpu-unlock setting goes through gpu-unlock.sh's own small service;
 # it comes with dashboard updates, and an update brings in its latest version.

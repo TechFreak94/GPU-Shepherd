@@ -11,6 +11,10 @@ path inside and outside the container:
                installed by `update.sh --enable-dashboard-updates` runs update.sh when it appears
   log.txt      the output of the last run started from the dashboard
   changelog.md CHANGELOG.md of the newest version on the remote, saved at every check
+  driver.json  written by update.sh at every run: the NVIDIA kernel module's version and the
+               installed libraries' (different: the machine must restart before GPU apps start
+               again), and the driver updates waiting because unattended-upgrades leaves the
+               driver alone (see hold_driver_updates there); read by driver_status
   credentials  written here (0600) with a GitHub user name and token, or "clear"; update.sh moves
                it into the clone's .git folder at once and never writes the token anywhere else
 
@@ -215,6 +219,57 @@ def status(root: Path, now: float | None = None) -> UpdateStatus:
     except OSError:
         pass
     return st
+
+
+@dataclass
+class DriverStatus:
+    """The host's NVIDIA driver, as update.sh last saw it (empty when it never looked)."""
+    loaded: str = ""                                # version of the kernel module that is loaded
+    installed: str = ""                             # version of the libraries on disk
+    held: bool = False                              # unattended-upgrades leaves the driver alone
+    waiting: list[str] = field(default_factory=list)    # held driver packages with an update
+    checked_at: str = ""
+
+    @property
+    def restart_needed(self) -> bool:
+        """The libraries were updated but the old module is still loaded, so GPU apps can't start."""
+        return bool(self.loaded and self.installed and self.loaded != self.installed)
+
+    def as_dict(self) -> dict:
+        return {"loaded": self.loaded, "installed": self.installed, "restart_needed": self.restart_needed,
+                "auto_updates_held": self.held, "updates_waiting": self.waiting, "checked_at": self.checked_at}
+
+
+def boot_time(stat: str = "/proc/stat") -> float:
+    """When the machine started (the host's, inside a container too); 0 if unknown."""
+    try:
+        with open(stat, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0.0
+
+
+def driver_status(root: Path, booted: float | None = None) -> DriverStatus:
+    """What update.sh last wrote to driver.json. A file written before the machine last started
+    describes the driver of a previous boot, so it is ignored."""
+    try:
+        raw = json.loads((folder(root) / "driver.json").read_text())
+    except (OSError, ValueError):
+        return DriverStatus()
+    if not isinstance(raw, dict):
+        return DriverStatus()
+    checked = str(raw.get("checked_at") or "")
+    started = boot_time() if booted is None else booted
+    age = seconds_since(checked)
+    if age < 0 or (started and time.time() - age < started):
+        return DriverStatus()
+    return DriverStatus(loaded=str(raw.get("loaded") or ""), installed=str(raw.get("installed") or ""),
+                        held=raw.get("held") is True,
+                        waiting=[str(p) for p in raw.get("waiting") or [] if isinstance(p, str)][:50],
+                        checked_at=checked)
 
 
 def request(root: Path, action: str, arg: str = "") -> None:

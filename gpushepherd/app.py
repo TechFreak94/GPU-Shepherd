@@ -355,7 +355,8 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                 "mem_other": max(machine.mem_used - sum(r["value"] for r in mem_rows), 0),
                 "running_count": len(running), "instance_count": len(snap.instances),
                 "job": job, "last_job": (jobs.history[0] if jobs.history else None),
-                "now": time.time(), "u": updates.status(store.root), "app_updates": app_update_count(),
+                "now": time.time(), "u": updates.status(store.root),
+                "driver": updates.driver_status(store.root), "app_updates": app_update_count(),
                 "image_updates": [c["inst"].name for c in cards
                                   if c.get("image") and c["image"].state == "available"],
                 "low_space": low_space()}

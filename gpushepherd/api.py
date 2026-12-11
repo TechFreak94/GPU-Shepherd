@@ -102,6 +102,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
             "update_available": updates.status(store.root).behind,
             "gpus": [g.__dict__ | {"users": snap.gpu_users(g.index)} for g in snap.gpus],
             "gpu_error": snap.gpu_error,
+            "nvidia_driver": updates.driver_status(store.root).as_dict(),
             "instances": {i: {"name": inst.name, "running": bool(snap.states.get(i) and snap.states[i].running),
                               "gpus": snap.allocations.get(i, []), "policy": inst.gpu.model_dump()}
                           for i, inst in snap.instances.items()},

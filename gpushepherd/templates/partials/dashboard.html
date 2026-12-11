@@ -3,6 +3,18 @@
 <span class="has-tip" data-tip="{{ key }}"><button type="button" class="tip-btn info" aria-label="About {{ label }}" aria-describedby="tip-{{ key }}" aria-expanded="false">i</button><span class="tip" role="tooltip" id="tip-{{ key }}">{{ caller() }}</span></span>
 {%- endmacro %}
 {% include "partials/update_banner.html" %}
+{% if driver and driver.restart_needed %}
+<div class="notice error"><div><strong>Restart needed:</strong> the NVIDIA driver on this machine was updated to {{ driver.installed }},
+  but {{ driver.loaded }} is still loaded, so GPU apps can't start (driver/library version mismatch) until the machine restarts.
+  Apps that are running keep running.</div>
+  <button class="small" hx-get="/ui/power" hx-target="#modal-body" title="Restart the machine to load the new driver">Restart…</button>
+</div>
+{% elif driver and driver.waiting %}
+<div class="notice update"><div><strong>NVIDIA driver update waiting</strong>
+  <span class="muted small">({{ driver.waiting|length }} package{{ "s" if driver.waiting|length != 1 }}). Automatic updates leave the driver alone,
+  because it only works after a restart. When GPU apps can stop, run <span class="mono">sudo apt upgrade</span> on the server, then restart it.</span></div>
+</div>
+{% endif %}
 {% if app_updates %}
 <div class="notice update"><div><strong>{{ app_updates }} app update{{ "s" if app_updates != 1 }}:</strong>
   <span class="muted small">apps you installed earlier can take settings added to them since, such as chatting with your documents</span></div>
