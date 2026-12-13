@@ -461,7 +461,7 @@ SAVED_IMAGE_FILE="$STATE_DIR/previous-image"
 PREV_BRANCH_FILE="$STATE_DIR/previous-branch"   # "branch commit" the clone was on before --branch switched it
 
 # Docker is root-equivalent, so this needs root unless you can already use docker.
-if [ "$(id -u)" -ne 0 ] && { [ -n "$SERVICE" ] || [ -n "$DRIVER_AUTO" ] || ! docker info >/dev/null 2>&1; }; then
+if [ -z "$T" ] && [ "$(id -u)" -ne 0 ] && { [ -n "$SERVICE" ] || [ -n "$DRIVER_AUTO" ] || ! docker info >/dev/null 2>&1; }; then
     have sudo || { err "run this as root"; exit 1; }
     exec sudo -- "$HERE/$(basename "$0")" "${ARGS[@]}"
 fi
