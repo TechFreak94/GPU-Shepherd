@@ -75,6 +75,9 @@
 <div class="card" id="updates" hx-get="/ui/update/card" hx-trigger="every 10s, refresh from:body">
   {% include "partials/update_card.html" %}
 </div>
+<div class="card" id="os-updates" hx-get="/ui/os-updates/card" hx-trigger="every 10s">
+  {% include "partials/os_updates_card.html" %}
+</div>
 {% if not u.image %}{# the published image is pulled with docker, not downloaded by update.sh #}
 <div class="card" id="credentials">
   <strong>Private repository</strong> <span class="muted">(updates from a private GitHub repository)</span>

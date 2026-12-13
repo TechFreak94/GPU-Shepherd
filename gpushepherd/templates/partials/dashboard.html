@@ -9,10 +9,16 @@
   Apps that are running keep running.</div>
   <button class="small" hx-get="/ui/power" hx-target="#modal-body" title="Restart the machine to load the new driver">Restart…</button>
 </div>
+{% elif os_reboot %}
+<div class="notice update"><div><strong>Restart needed</strong>
+  <span class="muted small">to finish installing system updates. Apps keep running until then.</span></div>
+  <button class="small" hx-get="/ui/power" hx-target="#modal-body" title="Restart the machine">Restart…</button>
+</div>
 {% elif driver and driver.waiting %}
 <div class="notice update"><div><strong>NVIDIA driver update waiting</strong>
   <span class="muted small">({{ driver.waiting|length }} package{{ "s" if driver.waiting|length != 1 }}). Automatic updates leave the driver alone,
-  because it only works after a restart. When GPU apps can stop, run <span class="mono">sudo apt upgrade</span> on the server, then restart it.</span></div>
+  because it only works after a restart. When GPU apps can stop, install it in <a href="/settings#os-updates">Settings &gt; System updates</a>
+  (or run <span class="mono">sudo apt upgrade</span> on the server), then restart it.</span></div>
 </div>
 {% endif %}
 {% if app_updates %}

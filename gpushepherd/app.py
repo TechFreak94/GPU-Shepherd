@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, api, auth, buildinfo, changelog, credits, drain, drives, first_run, gpu as gpu_mod, gpu_unlock, host as host_mod, image_updates, instance_templates as tpl, logins, mcp, model_library, moves, nvdriver, tailscale, updates
+from . import __version__, api, auth, buildinfo, changelog, credits, drain, drives, first_run, gpu as gpu_mod, gpu_unlock, host as host_mod, image_updates, instance_templates as tpl, logins, mcp, model_library, moves, nvdriver, os_updates, tailscale, updates
 from .backend import Backend, BackendError, DockerBackend, FakeBackend
 from .config import (AutoAlias, Catalog, CatalogModel, ConfigError, DrainPolicy, GpuPolicy, Instance, OffloadRule, Store,
                      gpu_label, gpu_vendor,
@@ -356,7 +356,8 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                 "running_count": len(running), "instance_count": len(snap.instances),
                 "job": job, "last_job": (jobs.history[0] if jobs.history else None),
                 "now": time.time(), "u": updates.status(store.root),
-                "driver": updates.driver_status(store.root), "app_updates": app_update_count(),
+                "driver": updates.driver_status(store.root), "os_reboot": os_updates.status(store.root).reboot_required,
+                "app_updates": app_update_count(),
                 "image_updates": [c["inst"].name for c in cards
                                   if c.get("image") and c["image"].state == "available"],
                 "low_space": low_space()}
@@ -1253,6 +1254,33 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             return problem(err)
         return toast(nvdriver_card_page(request), msg)
 
+    # ------------------------------------------------------------------ system updates (on the host, through update.sh)
+    def os_card_page(request: Request, refresh: bool = False) -> Response:
+        st = svc.os_updates_status(refresh)
+        return page(request, "partials/os_updates_card.html", os=st, driver=updates.driver_status(store.root),
+                    os_log=os_updates.log_text(store.root, 12) if st.busy else "")
+
+    @app.get("/ui/os-updates/card", response_class=HTMLResponse)
+    def os_updates_card(request: Request):
+        return os_card_page(request, refresh=True)     # asks the host only when its list is missing or old
+
+    @app.get("/ui/os-updates/log", response_class=HTMLResponse)
+    def os_updates_log(request: Request):
+        st = svc.os_updates_status()
+        return page(request, "partials/logs.html", title="System updates log", refresh="/ui/os-updates/log" if st.busy else "",
+                    text=os_updates.log_text(store.root) or "Nothing yet: the server writes here once a check or install starts.")
+
+    @app.post("/ui/os-updates/{action}")
+    @threaded
+    def os_updates_request(request: Request, action: str):
+        if action not in os_updates.ACTIONS:
+            return PlainTextResponse("unknown action", status_code=400)
+        try:
+            msg = svc.request_os_updates(action)
+        except Problem as err:
+            return problem(err)
+        return toast(os_card_page(request), msg)
+
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_card_page(request: Request, refresh: bool = False) -> Response:
         return page(request, "partials/tailscale_card.html", ts=svc.tailscale_status(refresh), ts_url=tailscale.URL,
@@ -1293,6 +1321,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                     image_checked=svc.image_checked(), hf_checked=svc.hf_checked(), x=svc.unlock_status(), unlock_url=gpu_unlock.URL,
                     n=svc.nvdriver_status(), nvdriver_url=nvdriver.URL,
                     ts=svc.tailscale_status(refresh=True), ts_url=tailscale.URL, ts_admin=tailscale.ADMIN_DNS,
+                    os=svc.os_updates_status(refresh=True), driver=updates.driver_status(store.root), os_log="",
                     here=request.url.hostname or "")
 
     @app.post("/settings/password")

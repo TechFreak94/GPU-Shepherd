@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import (app_updates, auth, host as host_mod, budget, downloads, drives, gpu as gpu_mod, image_updates,
                instance_templates as tpl, logins, model_library, moves, pictures as pics, storage, tuning, updates)
-from . import gpu_unlock, hf_models, nvdriver, suggested_list, tailscale
+from . import gpu_unlock, hf_models, nvdriver, os_updates, suggested_list, tailscale
 from .config import (AutoAlias, AutoRule, Catalog, CatalogModel, ConfigError, Instance, Settings, Store,
                      VolumeMap, friendly_errors)
 from .connectors import comfyui, instance_url, llamaswap, openwebui
@@ -2395,12 +2395,54 @@ class Shepherd:
                 "off": "Saving: NVIDIA's own driver from the next boot.",
                 "uninstall": "Removing nvdriver…"}[action]
 
+    # ------------------------------------------------------------------ system updates (on the host, through update.sh)
+    def os_updates_status(self, refresh: bool = False) -> os_updates.OsUpdates:
+        """The host's waiting operating system updates as it last reported them; with refresh, ask
+        the host for a new list when the last one is missing or old (and nothing else is waiting)."""
+        st = os_updates.status(self.store.root)
+        if refresh and os_updates.needs_refresh(st) and not updates.request_waiting(self.store.root):
+            os_updates.request(self.store.root, "refresh")
+            st = os_updates.status(self.store.root)
+        return st
+
+    def request_os_updates(self, action: str) -> str:
+        """check (ask the package mirrors), install (everything but the held NVIDIA driver) or
+        install-all (the driver too; GPU apps then need a restart). update.sh's service does it."""
+        if action not in os_updates.ACTIONS:
+            raise Problem("unknown action")
+        st = os_updates.status(self.store.root)
+        if st.image:
+            raise Problem("This install has no update service, so system updates can't be installed from here. "
+                          "On the server run: sudo apt update && sudo apt upgrade", "warn", 409)
+        if not st.service:
+            raise Problem(f"Installing system updates from here needs dashboard updates. On the server run: "
+                          f"{st.command} --enable-dashboard-updates", "warn", 409)
+        if st.checked and not st.supported and action != "refresh":
+            raise Problem(f"System updates from the dashboard only work with apt (Debian, Ubuntu) so far. "
+                          f"On the server run: {st.other_command}", "warn", 409)
+        if st.busy:
+            raise Problem("System updates are already being checked or installed; wait for them to finish.", "warn", 409)
+        if updates.status(self.store.root).busy:
+            raise Problem("A GPU Shepherd update or check is running; wait for it to finish.", "warn", 409)
+        if action.startswith("install"):
+            if self.jobs.busy:
+                raise Problem("Wait for the current change to finish, then install updates.", "warn", 409)
+            if st.checked and not (st.packages if action == "install-all" else st.installable):
+                raise Problem("Nothing to install." + (" Only held NVIDIA driver updates are waiting: use Install everything."
+                                                        if st.held and action == "install" else ""), "info", 409)
+        os_updates.request(self.store.root, action)
+        log.info("system updates: %s requested", action)
+        return {"refresh": "Asking the server…",
+                "check": "Checking for system updates…",
+                "install": "Installing system updates…",
+                "install-all": "Installing every system update, the NVIDIA driver too…"}[action]
+
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_status(self, refresh: bool = False) -> tailscale.TailscaleStatus:
         """This machine's Tailscale state as the host last reported it; with refresh, ask the host
         for a new report when the last one is missing or old (and nothing else is waiting)."""
         st = tailscale.status(self.store.root)
-        if refresh and tailscale.needs_refresh(st) and not updates.status(self.store.root).pending:
+        if refresh and tailscale.needs_refresh(st) and not updates.request_waiting(self.store.root):
             tailscale.request(self.store.root, "refresh")
             st = tailscale.status(self.store.root)
         return st

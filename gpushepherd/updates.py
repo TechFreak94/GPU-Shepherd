@@ -7,7 +7,8 @@ path inside and outside the container:
   status.json  written by update.sh after every check or update (see write_status there)
   request      written here: "check" or "update", "branch" and a branch name on line 2 (follow
                another branch), "credentials" (see below), "reboot" / "poweroff" for the top menu's
-               Power dialog, or "tailscale" and an action for tailscale.py; a systemd path unit
+               Power dialog, "tailscale" and an action for tailscale.py, or "os" and an action
+               for os_updates.py (system updates); a systemd path unit
                installed by `update.sh --enable-dashboard-updates` runs update.sh when it appears
   log.txt      the output of the last run started from the dashboard
   changelog.md CHANGELOG.md of the newest version on the remote, saved at every check
@@ -213,7 +214,7 @@ def status(root: Path, now: float | None = None) -> UpdateStatus:
     req = d / "request"
     try:
         st.pending = req.read_text().strip()
-        if st.pending.split("\n")[0] == "tailscale":    # tailscale.py's, not an update
+        if st.pending.split("\n")[0] in ("tailscale", "os"):    # tailscale.py's or os_updates.py's, not an update
             st.pending = ""
         st.pending_stale = (now or time.time()) - req.stat().st_mtime > STALE_REQUEST
     except OSError:
@@ -272,10 +273,19 @@ def driver_status(root: Path, booted: float | None = None) -> DriverStatus:
                         checked_at=checked)
 
 
+def request_waiting(root: Path, now: float | None = None) -> bool:
+    """Some request (an update's, Tailscale's, system updates'...) is waiting for the host. There is
+    one request file, so a background refresh must not replace it."""
+    try:
+        return (now or time.time()) - (folder(root) / "request").stat().st_mtime <= STALE_REQUEST
+    except OSError:
+        return False
+
+
 def request(root: Path, action: str, arg: str = "") -> None:
     """Ask the host to check or update; update.sh deletes the file when it starts. `arg` is the
     second line (the branch for "branch")."""
-    if action not in ACTIONS + POWER + ("credentials", "branch", "tailscale"):
+    if action not in ACTIONS + POWER + ("credentials", "branch", "tailscale", "os"):
         raise ValueError(f"unknown update action {action!r}")
     d = folder(root)
     d.mkdir(parents=True, exist_ok=True)

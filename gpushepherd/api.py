@@ -647,6 +647,24 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         """restart (GPU Shepherd only), reboot or shutdown (the server)."""
         return JSONResponse({"message": svc.power(action)}, status_code=202)
 
+    # ------------------------------------------------------------------ system updates (on the host)
+    @r.get("/api/v1/os-updates")
+    def get_os_updates():
+        """The server's waiting operating system updates, as the host last reported them."""
+        st = svc.os_updates_status()
+        return {"supported": st.supported, "manager": st.manager, "distro": st.distro, "waiting": st.count,
+                "installable": len(st.installable), "held": [p.name for p in st.held], "security": st.security,
+                "packages": [p.__dict__ for p in st.packages], "restart_needed": st.reboot_required,
+                "restart_packages": st.reboot_packages, "auto_security": st.auto_security, "driver_hold": st.driver_hold,
+                "busy": st.busy, "run": st.run, "message": st.message, "checked_at": st.at, "lists_at": st.lists_at,
+                "service": st.service, "command": st.command}
+
+    @r.post("/api/v1/os-updates/{action}")
+    @handle
+    def os_updates_request(request: Request, action: str):
+        """refresh, check (ask the mirrors), install (all but the held NVIDIA driver) or install-all; the host does it."""
+        return JSONResponse({"message": svc.request_os_updates(action)}, status_code=202)
+
     # ------------------------------------------------------------------ Tailscale (on the host)
     @r.get("/api/v1/tailscale")
     def get_tailscale():
