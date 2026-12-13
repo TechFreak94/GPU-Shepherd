@@ -7,11 +7,21 @@
 # at boot only, and only on the normal boot entries, with a way back at every step.
 #
 #   sudo ./nvdriver.sh --check            # what this machine has; changes nothing
+#   sudo ./nvdriver.sh --nvidia-driver    # replace NVIDIA's driver with the version nvdriver needs
 #   sudo ./nvdriver.sh --install          # build and install the pinned nvdriver (not used yet)
 #   sudo ./nvdriver.sh --on               # use nvdriver from the next boot
 #   sudo ./nvdriver.sh --off              # NVIDIA's own driver from the next boot (the rollback)
 #   sudo ./nvdriver.sh --uninstall        # --off, then remove what --install added
 #   sudo ./nvdriver.sh --install-service  # let the dashboard (Settings > Experimental) do the above
+#
+# nvdriver only replaces NVIDIA's kernel module: NVIDIA's libraries (libcuda, nvidia-smi) and firmware
+# stay, and they must be the one version nvdriver was written for (NVD_NVIDIA below). --nvidia-driver
+# puts that version in place of the distribution's driver: it downloads NVIDIA's own installer for
+# exactly that version, removes the distribution's driver packages, and installs it with DKMS (so
+# its kernel module, the fallback, follows kernel updates). apt is then told not to install the
+# distribution's driver over it, and unattended-upgrades leaves the kernel alone while nvdriver is
+# installed (nvidia_rs is built for one kernel). If NVIDIA's installer fails, the removed packages
+# are put back. The new version is used from the next boot.
 #
 # How the switch works: --install builds nvidia_rs.ko for the running kernel and adds a modprobe
 # rule that keeps it from loading by itself. --on adds  gpu_shepherd.nvdriver=1  to the normal
@@ -37,6 +47,7 @@ NVD_REPO=https://github.com/QuixiAI/nvdriver.git
 NVD_COMMIT=f817744f57a5fdf05883d47c5ab4581c37d3b45e
 NVD_VERSION=2026-12-02
 NVD_NVIDIA=580.178.04
+NVD_NVIDIA_URL=https://download.nvidia.com/XFree86       # NVIDIA's own installers: Linux-<arch>/<version>/
 
 T=${NVDRIVER_TEST_ROOT:-}                    # tests only: a pretend machine in this folder
 UNIT=gpu-shepherd-nvdriver
@@ -55,6 +66,9 @@ UDEV_RULES=$T/etc/udev/rules.d/70-gpu-shepherd-nvdriver.rules
 PCI_DIR=$T/sys/bus/pci/devices
 RUN_DIR=$T/run/gpu-shepherd-nvdriver        # "load" or "stock": what this boot chose (real path in the modprobe rule)
 LOCK_FILE=$T/run/gpu-shepherd-nvdriver.lock
+DRIVER_FILE="$HOST_DIR/nvidia-driver"      # line 1 the NVIDIA version installed here, line 2 the packages it replaced
+APT_PIN=$T/etc/apt/preferences.d/gpu-shepherd-nvdriver      # keeps the distribution's driver off while ours is in
+KERNEL_HOLD=$T/etc/apt/apt.conf.d/52gpu-shepherd-nvdriver   # unattended-upgrades: no new kernel while nvdriver is installed
 FLAG=gpu_shepherd.nvdriver=1
 STOCK_MODULES="nvidia nvidia_uvm nvidia_modeset nvidia_drm"
 NVD_MODULES="nvidia_rs nvidia_rs_modeset nvidia_rs_drm nvidia_rs_peermem"
@@ -72,6 +86,7 @@ EXPERIMENTAL. Installs nvdriver ($NVD_VERSION, ${NVD_COMMIT:0:12}), a community 
 kernel driver, and switches between it and NVIDIA's own driver. Every switch takes effect at the next reboot.
 
   --check              show the cards, what is installed and what the next boot uses; changes nothing
+  --nvidia-driver      replace NVIDIA's driver with $NVD_NVIDIA, the version nvdriver needs (used from the next boot)
   --install            build and install nvdriver for the running kernel (not used until --on)
   --on                 use nvdriver from the next boot
   --off                use NVIDIA's own driver from the next boot (the rollback)
@@ -130,6 +145,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --check|--install|--on|--off|--uninstall|--install-service|--remove-service|--boot|--confirm)
                           ACTION=${1#--}; shift ;;
+        --nvidia-driver)  ACTION=driver; shift ;;
         --from-dashboard) FROM_DASHBOARD=1; shift ;;
         -q|--quiet)       QUIET=1; shift ;;
         -h|--help)        usage; exit 0 ;;
@@ -208,22 +224,25 @@ unlock_set() {   # gpu-unlock (the tensor unlock) is on now or from the next boo
         { have grubby && grubby --info=DEFAULT 2>/dev/null | grep -q 'gpu_unlock\.targets='; }
 }
 
-# The version of NVIDIA's libraries (libcuda): nvdriver's kernel side has to match it exactly.
+# The version of NVIDIA's installed libraries (libcuda): nvdriver's kernel side has to match it
+# exactly. Without them, the loaded kernel module's version.
 nvidia_version() {
     local v="" lib
-    if [ -r "$T/sys/module/nvidia/version" ]; then
-        v=$(head -n 1 "$T/sys/module/nvidia/version")
-    elif have ldconfig; then
+    if have ldconfig; then
         lib=$(ldconfig -p 2>/dev/null | awk '/libcuda\.so\.1 /{print $NF; exit}')
         [ -z "$lib" ] || v=$(basename "$(readlink -f "$lib")" | sed -n 's/^libcuda\.so\.//p')
     fi
+    [ -n "$v" ] || v=$(nvidia_loaded)
     printf '%s' "$v"
+}
+nvidia_loaded() {   # NVIDIA's kernel module running now (different from the libraries: reboot to finish a switch)
+    [ -r "$T/sys/module/nvidia/version" ] && head -n 1 "$T/sys/module/nvidia/version" || true
 }
 secure_boot() { have mokutil && mokutil --sb-state 2>/dev/null | grep -qi 'SecureBoot enabled'; }
 
-# Why the dashboard can't install or turn it on here (nothing when it can).
+# Why the dashboard can't install or turn it on here (nothing when it can). NVIDIA's driver being
+# another version is version_blocker's: --nvidia-driver fixes that one.
 blocker() {
-    local v
     if grep -qi microsoft "$T/proc/version" 2>/dev/null; then
         echo "This is WSL: nvdriver needs a Linux machine that boots its own kernel."
     elif [ "$(uname -m)" != x86_64 ] && [ "$(uname -m)" != aarch64 ]; then
@@ -239,14 +258,23 @@ blocker() {
     elif grep -qF "$FLAG" "$GRUB_DEFAULT_FILE" 2>/dev/null; then
         echo "/etc/default/grub already sets $FLAG by hand. Remove it there (and run update-grub) to let GPU Shepherd manage it."
     elif unlock_set; then
-        echo "The tensor unlock is on. Turn it off and reboot first: the two have not been tried together."
-    else
-        v=$(nvidia_version)
-        if [ -z "$v" ]; then
-            echo "NVIDIA's driver $NVD_NVIDIA is needed, and no NVIDIA driver was found."
-        elif [ "$v" != "$NVD_NVIDIA" ]; then
-            echo "nvdriver works with NVIDIA's driver $NVD_NVIDIA only, and this machine has $v."
-        fi
+        echo "The tensor unlock is on. It needs NVIDIA's own driver: turn it off for every card and reboot first."
+    fi
+}
+version_blocker() {
+    local v; v=$(nvidia_version)
+    if [ -z "$v" ]; then
+        echo "nvdriver needs NVIDIA's driver $NVD_NVIDIA, and no NVIDIA driver was found. Replace NVIDIA's driver first."
+    elif [ "$v" != "$NVD_NVIDIA" ]; then
+        echo "nvdriver works with NVIDIA's driver $NVD_NVIDIA only, and this machine has $v. Replace NVIDIA's driver first."
+    fi
+}
+# Why --nvidia-driver can't put NVIDIA's driver $NVD_NVIDIA in here (nothing when it can).
+driver_blocker() {
+    if active; then
+        echo "This boot runs nvdriver. Go back to NVIDIA's driver and reboot first."
+    elif ! have apt-get && ! have dnf; then
+        echo "Only apt (Debian, Ubuntu) and dnf (Fedora, RHEL) machines can switch NVIDIA's driver from here. Install NVIDIA's driver $NVD_NVIDIA by hand."
     fi
 }
 
@@ -270,12 +298,14 @@ read_built() {   # sets BUILT_COMMIT BUILT_KERNEL
     { read -r BUILT_COMMIT; read -r BUILT_KERNEL; } <"$BUILT_FILE" || true
 }
 installed() { [ -f "$BUILT_FILE" ]; }
+driver_replaced() { [ -f "$DRIVER_FILE" ]; }      # this script installed NVIDIA's driver (and it is still there)
 
 # --------------------------------------------------------------------------- status for the dashboard
 
 RUN=idle
 RUN_MSG=""
 write_status() {
+    forget_removed_driver
     [ -d "$DATA_DIR" ] || return 0
     mkdir -p "$SHARED"
     read_state
@@ -300,6 +330,8 @@ write_status() {
             "$(json_str "$NVD_COMMIT")" "$(json_str "$NVD_NVIDIA")" "$(json_str "$(nvidia_version)")"
         printf '"source":%s,"bootloader":%s,"blocker":%s,"service":%s,' "$( [ -d "$SRC/.git" ] && echo true || echo false)" \
             "$(json_str "$(bootloader)")" "$(json_str "$(blocker)")" "$service"
+        printf '"nvidia_loaded":%s,"driver_blocker":%s,"driver_replaced":%s,' "$(json_str "$(nvidia_loaded)")" \
+            "$(json_str "$(driver_blocker)")" "$(json_bool driver_replaced)"
         printf '"active":%s,"configured":%s,"loaded":%s,"state":%s,"note":%s,"repo":%s,"cards":[%s]}\n' \
             "$(json_bool active)" "$(json_bool configured)" "$(json_bool loaded)" "$(json_str "$ST_STATE")" \
             "$(json_str "$ST_NOTE")" "$(json_str "$HERE")" "$cards"
@@ -505,6 +537,125 @@ firmware() {   # the GSP firmware NVIDIA's package ships, where nvidia_rs looks 
     done
 }
 
+# --------------------------------------------------------------------------- NVIDIA's driver, the version nvdriver needs
+
+# The distribution's NVIDIA driver packages (never the Container Toolkit or CUDA), one per line.
+DEB_DRIVER='^(lib)?nvidia-(driver|dkms|utils|kernel|compute-utils|headless|firmware|open|settings|persistenced|modprobe|xconfig|smi|alternative|vdpau-driver|egl-icd|vulkan-icd|support|legacy-check|installer-cleanup|suspend-common)|^libnvidia-|^lib(cuda|nvcuvid|nvoptix)[0-9]|^xserver-xorg-video-nvidia|^linux-(modules|objects|signatures)-nvidia-|^cuda-drivers|^firmware-nvidia-gsp'
+RPM_DRIVER='^(akmod-nvidia|kmod-nvidia|dkms-nvidia|xorg-x11-drv-nvidia|nvidia-(driver|kmod|settings|persistenced|modprobe|xconfig|libXNVCtrl|open)|libnvidia-|cuda-drivers)'
+driver_packages() {
+    if have dpkg-query; then
+        dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null | awk '$1 == "ii" { print $2 }' |
+            grep -E "$DEB_DRIVER" | grep -vE 'container|docker' || true
+    elif have rpm; then
+        rpm -qa --qf '%{NAME}\n' 2>/dev/null | grep -E "$RPM_DRIVER" | grep -vE 'container|docker' | sort -u || true
+    fi
+}
+runfile_arch() { case "$(uname -m)" in aarch64) echo aarch64 ;; *) echo x86_64 ;; esac; }
+
+# apt: the distribution's driver can't be installed over the one from NVIDIA's installer (a package
+# that needs it says so instead of breaking it). unattended-upgrades never installs new packages, so
+# this is for hands, and for packages that would pull a driver in.
+write_apt_pin() {
+    have apt-get || return 0
+    mkdir -p "$(dirname "$APT_PIN")"
+    cat >"$APT_PIN" <<EOF
+# Written by $HERE/nvdriver.sh (GPU Shepherd, Settings > Experimental > Community NVIDIA driver).
+# NVIDIA's driver $NVD_NVIDIA, the version nvdriver needs, is installed with NVIDIA's own installer,
+# so apt must not install the distribution's NVIDIA driver over it. This file goes away by itself
+# once that driver is removed (sudo nvidia-uninstall).
+Package: /^(lib)?nvidia-(driver|dkms|utils|kernel|compute-utils|headless|firmware|open)/ /^libnvidia-(compute|gl|decode|encode|fbc|cfg|extra|common|gpucomp|ml)/ /^lib(cuda|nvcuvid|nvoptix)[0-9]/ /^linux-(modules|objects|signatures)-nvidia-/ /^xserver-xorg-video-nvidia/ /^cuda-drivers/
+Pin: release *
+Pin-Priority: -1
+EOF
+}
+forget_removed_driver() {   # that driver was removed by hand (nvidia-uninstall): let apt install drivers again
+    driver_replaced && ! have nvidia-uninstall || return 0
+    rm -f "$DRIVER_FILE" "$APT_PIN"
+}
+
+# While nvdriver is installed, unattended-upgrades leaves the kernel alone: nvidia_rs is built for the
+# running kernel, and a boot into a new one goes back to NVIDIA's driver. (update.sh reads this file
+# too, so the dashboard's System updates card shows kernel updates as held.)
+write_kernel_hold() {
+    [ -d "$T/etc/apt/apt.conf.d" ] || return 0
+    cat >"$KERNEL_HOLD" <<EOF
+// Written by $HERE/nvdriver.sh (GPU Shepherd). nvdriver's kernel module is built for the running
+// kernel, so unattended-upgrades leaves the kernel alone while nvdriver is installed. Install kernel
+// updates when it suits you (Settings > Updates > System updates > Install everything, or sudo apt
+// upgrade), then install nvdriver again. Removed with nvdriver (--uninstall).
+Unattended-Upgrade::Package-Blacklist {
+    "^linux-(image|headers|modules|objects|signatures|generic|lowlatency|virtual|oem)";
+};
+EOF
+}
+
+driver_tools() {   # what NVIDIA's installer needs to build its kernel module with DKMS
+    local k; k=$(kernel)
+    have make && have gcc && have dkms && [ -d "$T/lib/modules/$k/build" ] && return 0
+    info "Installing build tools, DKMS and the kernel headers"
+    if have apt-get; then
+        apt-get install -y -q make gcc dkms pkg-config "linux-headers-$k" >/dev/null ||
+            fail "could not install the build tools (make, gcc, dkms, linux-headers-$k). Nothing was changed."
+    else
+        dnf install -y -q make gcc dkms pkgconf-pkg-config "kernel-devel-$k" >/dev/null ||
+            fail "could not install the build tools (make, gcc, dkms, kernel-devel-$k; dkms comes from EPEL on RHEL). Nothing was changed."
+    fi
+}
+
+put_packages_back() {   # put_packages_back "names": best effort, after NVIDIA's installer failed
+    [ -n "$1" ] || return 0
+    warn "Putting the removed driver packages back"
+    # shellcheck disable=SC2086
+    if have apt-get; then apt-get install -y -q $1 >/dev/null 2>&1 || true
+    else dnf install -y -q $1 >/dev/null 2>&1 || true; fi
+}
+
+do_driver() {
+    local b v a url run removed
+    b=$(blocker); [ -z "$b" ] || fail "$b"
+    b=$(driver_blocker); [ -z "$b" ] || fail "$b"
+    v=$(nvidia_version)
+    if [ "$v" = "$NVD_NVIDIA" ]; then
+        RUN_MSG="NVIDIA's driver $NVD_NVIDIA is already installed."
+        say "$RUN_MSG"; return 0
+    fi
+    a=$(runfile_arch)
+    run="$HOST_DIR/NVIDIA-Linux-$a-$NVD_NVIDIA.run"
+    url="$NVD_NVIDIA_URL/Linux-$a/$NVD_NVIDIA/NVIDIA-Linux-$a-$NVD_NVIDIA.run"
+    RUN=working; RUN_MSG="Replacing NVIDIA's driver ${v:-(none)} with $NVD_NVIDIA (a download and a kernel module build: several minutes)"; write_status
+    say "$RUN_MSG"
+    mkdir -p "$HOST_DIR"; chmod 700 "$HOST_DIR"
+    if [ ! -f "$run" ] || ! sh "$run" --check >/dev/null 2>&1; then
+        have curl || fail "curl is not installed"
+        info "Downloading NVIDIA's driver $NVD_NVIDIA"
+        curl -fsSL --proto '=https' --tlsv1.2 -o "$run.part" "$url" || { rm -f "$run.part"; fail "could not download $url (offline?). Nothing was changed."; }
+        mv -f "$run.part" "$run"
+        sh "$run" --check >/dev/null 2>&1 || { rm -f "$run"; fail "NVIDIA's installer did not pass its own integrity check. Nothing was changed."; }
+    fi
+    driver_tools
+    removed=$(driver_packages | paste -sd' ' -)
+    if [ -n "$removed" ]; then
+        info "Removing the distribution's NVIDIA driver: $removed"
+        # shellcheck disable=SC2086
+        if have apt-get; then
+            apt-get purge -y -q $removed >/dev/null || fail "could not remove the old driver packages (see the log). Nothing else was changed."
+        else
+            dnf remove -y -q $removed >/dev/null || fail "could not remove the old driver packages (see the log). Nothing else was changed."
+        fi
+    fi
+    info "Installing NVIDIA's driver $NVD_NVIDIA"
+    # The old driver keeps running until the reboot, so no test load; DKMS rebuilds the module for new kernels.
+    if ! sh "$run" --silent --dkms --allow-installation-with-running-driver --skip-module-load --no-x-check \
+            --no-check-for-alternate-installs --disable-nouveau --rebuild-initramfs; then
+        put_packages_back "$removed"
+        fail "NVIDIA's installer failed (its log: /var/log/nvidia-installer.log). The old driver packages were put back, so nothing needs a reboot."
+    fi
+    printf '%s\n%s\n' "$NVD_NVIDIA" "$removed" >"$DRIVER_FILE"
+    write_apt_pin
+    RUN_MSG="NVIDIA's driver $NVD_NVIDIA is installed and used from the next boot. Until you reboot, GPU apps that start fail with a driver version mismatch. You can install nvdriver now and reboot once for both."
+    say "$RUN_MSG"
+}
+
 do_check() {
     RUN_MSG="Checked."
 }
@@ -512,6 +663,7 @@ do_check() {
 do_install() {
     local b k ko dest
     b=$(blocker); [ -z "$b" ] || fail "$b"
+    b=$(version_blocker); [ -z "$b" ] || fail "$b"
     k=$(kernel)
     fetch_source
     RUN=working; RUN_MSG="Building nvdriver (this takes a while the first time: it installs Rust and the build tools)"; write_status
@@ -534,6 +686,7 @@ do_install() {
     built || fail "nvdriver was built, but its kernel module is not there for kernel $k"
     mkdir -p "$HOST_DIR"
     printf '%s\n%s\n' "$NVD_COMMIT" "$k" >"$BUILT_FILE"
+    write_kernel_hold
     ensure_safety_units
     RUN_MSG="nvdriver is installed, but not used yet: turn it on, then reboot."
     say "$RUN_MSG"
@@ -541,6 +694,7 @@ do_install() {
 
 do_on() {
     local b; b=$(blocker); [ -z "$b" ] || fail "$b"
+    b=$(version_blocker); [ -z "$b" ] || fail "$b"
     built || fail "install nvdriver first (it is not built for kernel $(kernel))"
     ensure_safety_units
     write_modprobe_rule
@@ -567,7 +721,7 @@ do_uninstall() {
         [ -d "$d" ] && rm -rf "$d"
     done
     depmod -a "$(kernel)" >/dev/null 2>&1 || true
-    rm -f "$MODPROBE_CONF" "$UDEV_RULES" "$BIND" "$BUILT_FILE"
+    rm -f "$MODPROBE_CONF" "$UDEV_RULES" "$BIND" "$BUILT_FILE" "$KERNEL_HOLD"
     rm -rf "$SRC" "$RUST"
     if have systemctl; then
         systemctl disable --no-reload "$UNIT.service" "$UNIT-confirm.timer" >/dev/null 2>&1 || true
@@ -575,6 +729,9 @@ do_uninstall() {
         reload_units
     fi
     RUN_MSG="nvdriver is removed."
+    if driver_replaced; then
+        RUN_MSG="$RUN_MSG NVIDIA's driver $NVD_NVIDIA stays (it works without nvdriver). To go back to your distribution's driver: sudo nvidia-uninstall, then install it with your package manager."
+    fi
     say "$RUN_MSG"
 }
 
@@ -687,7 +844,7 @@ if [ "$FROM_DASHBOARD" -eq 1 ]; then
     mkdir -p "$SHARED"
     exec >"$LOG" 2>&1
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) requested from the dashboard: ${ACTION:-nothing}"
-    case "$ACTION" in check|install|on|off|uninstall) ;; *) echo "unknown request; nothing done"; exit 0 ;; esac
+    case "$ACTION" in check|driver|install|on|off|uninstall) ;; *) echo "unknown request; nothing done"; exit 0 ;; esac
 fi
 
 case "$ACTION" in
@@ -704,6 +861,7 @@ fi
 RUN=working; RUN_MSG="Working on it"; write_status
 case "$ACTION" in
     check)     do_check ;;
+    driver)    do_driver ;;
     install)   do_install ;;
     on)        do_on ;;
     off)       do_off ;;

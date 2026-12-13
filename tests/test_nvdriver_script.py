@@ -247,7 +247,8 @@ def test_blockers(tmp_path):
     m.install()
     (tmp_path / "sys/module/nvidia/version").write_text("590.44.01\n")
     assert m.run("--on", check=False).returncode == 1
-    assert "580.178.04 only" in m.status()["message"] and "590.44.01" in m.status()["blocker"]
+    assert "580.178.04 only" in m.status()["message"] and m.status()["nvidia_version"] == "590.44.01"
+    assert m.status()["blocker"] == ""                                  # --nvidia-driver fixes this one
     (tmp_path / "sys/module/nvidia/version").write_text("580.178.04\n")
     (tmp_path / "bin/mokutil").write_text('#!/bin/bash\necho "SecureBoot enabled"\n')
     assert m.run("--on", check=False).returncode == 1 and "Secure Boot" in m.status()["message"]
@@ -298,3 +299,107 @@ def test_service_reloads_systemd_only_when_units_change(m):
     calls.write_text("")
     m.run("--install-service")
     assert "daemon-reload" not in calls.read_text()
+
+
+# NVIDIA's installer, pretend: --check passes, an install records its options and puts in the new
+# libraries and nvidia-uninstall ($T/run-fails makes it fail).
+RUNFILE = r"""#!/bin/sh
+T="$NVDRIVER_TEST_ROOT"
+[ "$1" = --check ] && exit 0
+echo "runfile $*" >>"$T/calls"
+[ -e "$T/run-fails" ] && exit 1
+echo 580.178.04 >"$T/libcuda"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/nvidia-uninstall"; chmod +x "$T/bin/nvidia-uninstall"
+exit 0
+"""
+DEBS = ("nvidia-driver-590", "libnvidia-compute-590", "nvidia-utils-590", "linux-modules-nvidia-590-generic",
+        "nvidia-container-toolkit", "libnvidia-container1", "nvidia-cuda-toolkit", "curl")
+
+
+def driver_machine(tmp_path, libcuda="590.44.01") -> Machine:
+    m = Machine(tmp_path)
+    b = tmp_path / "bin"
+    stubs = {
+        "ldconfig": 'v=$(cat "$T/libcuda" 2>/dev/null); [ -z "$v" ] || '
+                    'echo "	libcuda.so.1 (libc6,x86-64) => $T/libcuda.so.$v"',
+        "dpkg-query": "for p in " + " ".join(DEBS) + '; do echo "ii  $p"; done',
+        "apt-get": 'echo "apt-get $*" >>"$T/calls"',
+        "curl": 'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done; '
+                'echo "curl" >>"$T/calls"; cp "$T/runfile" "$out"',
+        "make": "exit 0", "gcc": "exit 0", "dkms": "exit 0",
+    }
+    for name, body in stubs.items():
+        (b / name).write_text('#!/bin/bash\nT="$NVDRIVER_TEST_ROOT"\n' + body + "\n")
+        (b / name).chmod(0o755)
+    (tmp_path / "runfile").write_text(RUNFILE)
+    (tmp_path / f"lib/modules/{os.uname().release}/build").mkdir(parents=True)
+    (tmp_path / "etc/apt/apt.conf.d").mkdir(parents=True)
+    (tmp_path / "libcuda").write_text(libcuda + "\n")
+    (tmp_path / "sys/module/nvidia/version").write_text("590.44.01\n")
+    return m
+
+
+def calls(m) -> list[str]:
+    return (m.root / "calls").read_text().splitlines()
+
+
+def test_nvidia_driver_replaces_the_packages(tmp_path):
+    m = driver_machine(tmp_path)
+    m.run("--check")
+    st = m.status()
+    assert st["nvidia_version"] == "590.44.01" and st["driver_blocker"] == "" and not st["driver_replaced"]
+    m.run("--nvidia-driver")
+    purge = next(c for c in calls(m) if c.startswith("apt-get purge"))
+    for p in ("nvidia-driver-590", "libnvidia-compute-590", "nvidia-utils-590", "linux-modules-nvidia-590-generic"):
+        assert p in purge.split()
+    for p in ("nvidia-container-toolkit", "libnvidia-container1", "nvidia-cuda-toolkit", "curl"):
+        assert p not in purge.split()
+    run = next(c for c in calls(m) if c.startswith("runfile"))
+    assert "--dkms" in run and "--skip-module-load" in run and "--allow-installation-with-running-driver" in run
+    st = m.status()
+    assert st["run"] == "done" and st["driver_replaced"] and "next boot" in st["message"]
+    assert st["nvidia_version"] == "580.178.04" and st["nvidia_loaded"] == "590.44.01"    # reboot to finish
+    pin = (tmp_path / "etc/apt/preferences.d/gpu-shepherd-nvdriver").read_text()
+    assert "Pin-Priority: -1" in pin and "container" not in pin.split("Package:")[1]
+    m.install()                                    # nvdriver can now be turned on before the reboot
+    m.run("--on")
+    assert m.configured()
+    m.run("--nvidia-driver")                       # already there: nothing more to do
+    assert len([c for c in calls(m) if c.startswith("runfile")]) == 1
+
+
+def test_nvidia_driver_puts_the_packages_back_when_the_installer_fails(tmp_path):
+    m = driver_machine(tmp_path)
+    (tmp_path / "run-fails").touch()
+    r = m.run("--nvidia-driver", check=False)
+    assert r.returncode == 1 and "put back" in m.status()["message"]
+    back = [c for c in calls(m) if c.startswith("apt-get install") and "nvidia-driver-590" in c]
+    assert back and not m.status()["driver_replaced"]
+    assert not (tmp_path / "etc/apt/preferences.d/gpu-shepherd-nvdriver").exists()
+
+
+def test_driver_pin_goes_once_nvidia_uninstall_removed_the_driver(tmp_path):
+    m = driver_machine(tmp_path)
+    m.run("--nvidia-driver")
+    (tmp_path / "bin/nvidia-uninstall").unlink()
+    m.run("--check")
+    assert not m.status()["driver_replaced"]
+    assert not (tmp_path / "etc/apt/preferences.d/gpu-shepherd-nvdriver").exists()
+
+
+def test_kernel_hold_while_nvdriver_is_installed(m):
+    hold = m.root / "etc/apt/apt.conf.d/52gpu-shepherd-nvdriver"
+    hold.parent.mkdir(parents=True)
+    hold.write_text("x")                           # what --install writes (the build needs the real thing)
+    m.run("--uninstall")
+    assert not hold.exists()
+
+
+def test_tensor_unlock_and_nvidia_driver_dont_mix(tmp_path):
+    m = driver_machine(tmp_path)
+    unlock = tmp_path / "etc/default/grub.d/99-gpu-shepherd-unlock.cfg"
+    unlock.parent.mkdir(parents=True)
+    unlock.write_text('GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} gpu_unlock.targets=0000:01:00.0"\n')
+    assert m.run("--nvidia-driver", check=False).returncode == 1
+    assert "tensor unlock" in m.status()["message"]
+    assert not any(c.startswith(("apt-get", "runfile", "curl")) for c in calls(m))

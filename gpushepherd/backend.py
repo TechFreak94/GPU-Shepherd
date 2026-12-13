@@ -283,7 +283,11 @@ class DockerBackend:
                 networking_config=networking, labels=labels, user=spec.user, hostname=spec.alias)
             self.api.start(created["Id"])
         except self._errors.APIError as err:
-            raise BackendError(err.explanation or str(err)) from err
+            text = str(err.explanation or err)
+            if "version mismatch" in text.lower():
+                text = ("The NVIDIA driver on the host was updated but the old one is still loaded "
+                        f"(driver/library version mismatch): restart the machine, then start it again. ({text})")
+            raise BackendError(text) from err
 
     def stop(self, name: str, timeout: int = 30) -> None:
         try:

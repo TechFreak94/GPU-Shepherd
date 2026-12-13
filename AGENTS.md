@@ -27,6 +27,7 @@ modules a task touches: each one starts with a docstring that says what it owns.
 | `gpu_unlock.py` | Experimental tensor unlock: talks to `gpu-unlock.sh` on the host (Settings > Experimental) |
 | `nvdriver.py` | Experimental community NVIDIA driver (nvdriver): talks to `nvdriver.sh` on the host (Settings > Experimental) |
 | `tailscale.py` | Remote access: Tailscale on the host, set up through `update.sh`'s service (Settings > Remote access) |
+| `os_updates.py` | System updates: the host's OS packages (apt), listed and installed through `update.sh`'s service, keeping the NVIDIA driver hold (Settings > Updates) |
 | `storage.py`, `drives.py`, `moves.py`, `trash.py` | Storage page: what takes disk space, mounting drives, moving folders to another disk, the trash |
 | `pictures.py` | ComfyUI's made and uploaded pictures (Storage > Pictures) |
 | `logins.py`, `credits.py` | Apps' accounts and password resets; open-source credits (keep `ACKNOWLEDGEMENTS.md` in step) |

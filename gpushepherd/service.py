@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import (app_updates, auth, host as host_mod, budget, downloads, drives, gpu as gpu_mod, image_updates,
                instance_templates as tpl, logins, model_library, moves, pictures as pics, storage, tuning, updates)
-from . import gpu_unlock, hf_models, nvdriver, suggested_list, tailscale
+from . import gpu_unlock, hf_models, nvdriver, os_updates, suggested_list, tailscale
 from .config import (AutoAlias, AutoRule, Catalog, CatalogModel, ConfigError, Instance, Settings, Store,
                      VolumeMap, friendly_errors)
 from .connectors import comfyui, instance_url, llamaswap, openwebui
@@ -2312,6 +2312,10 @@ class Shepherd:
         st = gpu_unlock.status(self.store.root)
         if not st.repo:
             st.repo = updates.status(self.store.root).repo
+        if nvdriver.status(self.store.root).in_use:
+            st.conflict = ("The community NVIDIA driver (nvdriver) is in use or set for the next boot. Tensor unlock works "
+                           "only with NVIDIA's own driver: choose Back to NVIDIA's driver under Community NVIDIA driver, "
+                           "and reboot first.")
         return st
 
     def request_unlock(self, action: str, cards: list[str] | None = None) -> str:
@@ -2327,6 +2331,8 @@ class Shepherd:
             raise Problem("gpu-unlock is already being changed; wait for it to finish.", "warn", 409)
         if action in ("install", "set") and st.blocker:
             raise Problem(st.blocker, "warn", 409)
+        if st.conflict and (action == "install" or (action == "set" and any(c.strip() for c in cards or []))):
+            raise Problem(st.conflict, "warn", 409)
         if action == "install" and not st.supported and st.source:
             raise Problem("None of this machine's NVIDIA cards is supported by gpu-unlock (RTX 20, 30 and 40 are; RTX 50 isn't).",
                           "warn", 409)
@@ -2358,6 +2364,9 @@ class Shepherd:
         st = nvdriver.status(self.store.root)
         if not st.repo:
             st.repo = updates.status(self.store.root).repo
+        if gpu_unlock.status(self.store.root).in_use:
+            st.conflict = ("The tensor unlock is on or set for the next boot. It needs NVIDIA's own driver, so the two don't "
+                           "go together: turn it off for every card under Tensor unlock, and reboot first.")
         return st
 
     def request_nvdriver(self, action: str) -> str:
@@ -2371,8 +2380,18 @@ class Shepherd:
                           f"server run: {st.command} --install-service", "warn", 409)
         if st.busy:
             raise Problem("nvdriver is already being changed; wait for it to finish.", "warn", 409)
-        if action in ("install", "on") and st.blocker:
+        if action in ("driver", "install", "on") and st.blocker:
             raise Problem(st.blocker, "warn", 409)
+        if action in ("driver", "install", "on") and st.conflict:
+            raise Problem(st.conflict, "warn", 409)
+        if action == "driver":
+            if st.driver_blocker:
+                raise Problem(st.driver_blocker, "warn", 409)
+            if st.driver_ok:
+                raise Problem(f"NVIDIA's driver {st.nvidia_needed} is already installed.", "info", 409)
+        if action in ("install", "on") and st.checked and not st.driver_ok:
+            raise Problem(f"nvdriver works with NVIDIA's driver {st.nvidia_needed} only, and the server has "
+                          f"{st.nvidia_version or 'none'}. Replace NVIDIA's driver first.", "warn", 409)
         if action == "on":
             if not st.built:
                 raise Problem("Install nvdriver first." if not st.installed else
@@ -2390,17 +2409,61 @@ class Shepherd:
         nvdriver.request(self.store.root, action)
         log.info("nvdriver: %s requested", action)
         return {"check": "Checking this machine…",
+                "driver": (f"Replacing NVIDIA's driver with {st.nvidia_needed or 'the version nvdriver needs'} "
+                           "(several minutes). Reboot afterwards to use it."),
                 "install": "Installing nvdriver (the first build installs Rust and can take a while)…",
                 "on": "Saving: nvdriver from the next boot. Reboot to switch.",
                 "off": "Saving: NVIDIA's own driver from the next boot.",
                 "uninstall": "Removing nvdriver…"}[action]
+
+    # ------------------------------------------------------------------ system updates (on the host, through update.sh)
+    def os_updates_status(self, refresh: bool = False) -> os_updates.OsUpdates:
+        """The host's waiting operating system updates as it last reported them; with refresh, ask
+        the host for a new list when the last one is missing or old (and nothing else is waiting)."""
+        st = os_updates.status(self.store.root)
+        if refresh and os_updates.needs_refresh(st) and not updates.request_waiting(self.store.root):
+            os_updates.request(self.store.root, "refresh")
+            st = os_updates.status(self.store.root)
+        return st
+
+    def request_os_updates(self, action: str) -> str:
+        """check (ask the package mirrors), install (everything but the held NVIDIA driver) or
+        install-all (the driver too; GPU apps then need a restart). update.sh's service does it."""
+        if action not in os_updates.ACTIONS:
+            raise Problem("unknown action")
+        st = os_updates.status(self.store.root)
+        if st.image:
+            raise Problem("This install has no update service, so system updates can't be installed from here. "
+                          "On the server run: sudo apt update && sudo apt upgrade", "warn", 409)
+        if not st.service:
+            raise Problem(f"Installing system updates from here needs dashboard updates. On the server run: "
+                          f"{st.command} --enable-dashboard-updates", "warn", 409)
+        if st.checked and not st.supported and action != "refresh":
+            raise Problem(f"System updates from the dashboard only work with apt (Debian, Ubuntu) so far. "
+                          f"On the server run: {st.other_command}", "warn", 409)
+        if st.busy:
+            raise Problem("System updates are already being checked or installed; wait for them to finish.", "warn", 409)
+        if updates.status(self.store.root).busy:
+            raise Problem("A GPU Shepherd update or check is running; wait for it to finish.", "warn", 409)
+        if action.startswith("install"):
+            if self.jobs.busy:
+                raise Problem("Wait for the current change to finish, then install updates.", "warn", 409)
+            if st.checked and not (st.packages if action == "install-all" else st.installable):
+                raise Problem("Nothing to install." + (" Only held NVIDIA driver updates are waiting: use Install everything."
+                                                        if st.held and action == "install" else ""), "info", 409)
+        os_updates.request(self.store.root, action)
+        log.info("system updates: %s requested", action)
+        return {"refresh": "Asking the server…",
+                "check": "Checking for system updates…",
+                "install": "Installing system updates…",
+                "install-all": "Installing every system update, the NVIDIA driver too…"}[action]
 
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_status(self, refresh: bool = False) -> tailscale.TailscaleStatus:
         """This machine's Tailscale state as the host last reported it; with refresh, ask the host
         for a new report when the last one is missing or old (and nothing else is waiting)."""
         st = tailscale.status(self.store.root)
-        if refresh and tailscale.needs_refresh(st) and not updates.status(self.store.root).pending:
+        if refresh and tailscale.needs_refresh(st) and not updates.request_waiting(self.store.root):
             tailscale.request(self.store.root, "refresh")
             st = tailscale.status(self.store.root)
         return st

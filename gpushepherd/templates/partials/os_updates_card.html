@@ -1,0 +1,60 @@
+{# Settings > Updates > System updates, refreshed in place. os = os_updates.OsUpdates, driver = updates.DriverStatus #}
+<div class="row"><strong>System updates</strong>
+  {% if os.checked and os.supported %}<span class="pill {{ 'on' if not os.count }}">{% if os.count %}{{ os.count }} waiting{% else %}Up to date{% endif %}</span>{% endif %}</div>
+<p class="small" style="margin-top:6px">Updates for the server's operating system{% if os.distro %} ({{ os.distro }}){% endif %}: security fixes,
+  Docker, the NVIDIA driver and everything else installed with its package manager. Apps keep running while they install.</p>
+
+{% if os.image %}
+<p class="small">This install has no update service, so system updates can't be installed from here. On the server run
+  <span class="mono">sudo apt update &amp;&amp; sudo apt upgrade</span> (or your distribution's own command).</p>
+{% elif not os.service %}
+<p class="small">To install them from here, turn on dashboard updates: on the server run
+  <span class="mono">{{ os.command }} --enable-dashboard-updates</span>.</p>
+{% elif not os.checked %}
+<p class="small busy-t">Asking the server…</p>
+{% elif not os.supported %}
+<p class="small">Installing system updates from here only works on Debian, Ubuntu and their relatives (apt) so far.
+  On this server run <span class="mono">{{ os.other_command }}</span>.</p>
+{% else %}
+{% if os.busy %}<p class="small busy-t">{{ os.message or ("Waiting for the server…" if os.pending else "Working…") }}</p>
+  {% if os_log %}<pre class="small" style="max-height:12em;overflow:auto;margin:6px 0">{{ os_log }}</pre>{% endif %}
+{% elif os.stuck %}<p class="small bad">The last check or install has been quiet for half an hour; see the log.</p>
+{% elif os.run == "failed" %}<p class="small bad">{{ os.message }}</p>
+{% elif os.run == "done" and os.message %}<p class="small">{{ os.message }}</p>{% endif %}
+
+{% if driver.restart_needed or os.reboot_required %}
+<div class="notice error" style="margin:8px 0"><div><strong>Restart needed</strong>
+  <span class="muted small">{% if driver.restart_needed %}to load the new NVIDIA driver ({{ driver.installed }}); until then GPU apps can't start.
+  {% else %}to finish installing{% if os.reboot_packages %} {{ os.reboot_packages[:4]|join(", ") }}{% if os.reboot_packages|length > 4 %} and more{% endif %}{% else %} updates{% endif %}.{% endif %}</span></div>
+  <button class="small" hx-get="/ui/power" hx-target="#modal-body">Restart…</button></div>
+{% endif %}
+
+{% if os.count %}
+<p class="small" style="margin-bottom:4px">{{ os.installable|length }} ready to install{% if os.security %}, {{ os.security }} of them security fixes{% endif %}{% if os.held %};
+  {{ os.held|length }} NVIDIA driver{% if os.held|selectattr("kind", "equalto", "kernel")|list %} and kernel{% endif %} update{{ "s" if os.held|length != 1 }} held back,
+  because it only works after a restart{% endif %}.
+  {% if os.auto_security %}Security fixes also install by themselves every night.{% endif %}</p>
+<details class="small"><summary>Show the packages</summary>
+  <table class="small"><thead><tr><th>Package</th><th>Installed</th><th>New</th><th></th></tr></thead><tbody>
+  {% for p in os.packages %}<tr><td class="mono">{{ p.name }}</td><td class="mono muted">{{ p.old }}</td><td class="mono">{{ p.version }}</td>
+    <td>{% if p.held %}<span class="pill">held</span>{% endif %}{% if p.security %}<span class="pill">security</span>{% endif %}{% if p.kind == "docker" %}<span class="pill" title="Docker restarts while it updates">restarts Docker</span>{% endif %}</td></tr>{% endfor %}
+  {% if os.count > os.packages|length %}<tr><td colspan="4" class="muted">… and {{ os.count - os.packages|length }} more</td></tr>{% endif %}
+  </tbody></table></details>
+{% elif not os.busy %}
+<p class="small">Nothing waiting{% if os.lists_at %} (package lists from {{ os.lists_ago }}){% endif %}.</p>
+{% endif %}
+{% if os.count and os.lists_at %}<p class="small muted">Package lists from {{ os.lists_ago }}; Check now asks the mirrors.</p>{% endif %}
+
+<div class="actions">
+  {% if os.installable %}
+  <button class="primary" hx-post="/ui/os-updates/install" hx-target="#os-updates" {% if os.busy %}disabled{% endif %}
+          hx-confirm="Install {{ os.installable|length }} system update{{ 's' if os.installable|length != 1 }} on the server?{% if os.restarts_docker %} Docker is among them: it restarts, so every app stops for a moment and starts again, and this page is away for a minute.{% endif %}{% if os.held %} The held NVIDIA driver updates stay as they are.{% endif %}">Install updates</button>
+  {% endif %}
+  {% if os.held %}
+  <button hx-post="/ui/os-updates/install-all" hx-target="#os-updates" {% if os.busy %}disabled{% endif %}
+          hx-confirm="Install every update, the NVIDIA driver{{ ' and kernel' if os.held|selectattr('kind', 'equalto', 'kernel')|list }} too? Apps that are running keep running, but no GPU app can start again until the server restarts. Restart it from here once it is done.">Install everything…</button>
+  {% endif %}
+  <button hx-post="/ui/os-updates/check" hx-target="#os-updates" {% if os.busy %}disabled{% endif %} title="Ask the package mirrors for new updates now">Check now</button>
+  <button hx-get="/ui/os-updates/log" hx-target="#modal-body">Log</button>
+</div>
+{% endif %}

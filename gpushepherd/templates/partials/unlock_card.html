@@ -17,6 +17,7 @@
 {% elif x.message and x.run == "done" %}<p class="small">{{ x.message }}</p>{% endif %}
 {% if x.note and x.note != x.message %}<p class="small {{ 'bad' if 'turned off' in x.note and x.state == 'off' }}">{{ x.note }}</p>{% endif %}
 {% if x.blocker %}<p class="small warn-text">{{ x.blocker }}</p>{% endif %}
+{% if x.conflict %}<p class="small warn-text">{{ x.conflict }}</p>{% endif %}
 
 {% if x.cards %}
 <form hx-post="/ui/unlock/set" hx-target="#unlock" hx-confirm="Save these cards for the next boot? Nothing changes until you reboot the server.">
@@ -26,7 +27,7 @@
     {% for c in x.cards %}
       <tr>
         <td><input type="checkbox" name="cards" value="{{ c.pci }}" aria-label="Unlock {{ c.name or c.pci }}" {% if c.configured %}checked{% endif %}
-                   {% if not c.supported or not x.installed or x.busy %}disabled{% endif %}></td>
+                   {% if not c.supported or not x.installed or x.busy or (x.conflict and not c.configured) %}disabled{% endif %}></td>
         <td>{{ c.name or "NVIDIA card" }} <span class="mono muted">{{ c.pci }}</span>
           {% if c.tier == "experimental" %}<span class="tag warn" title="gpu-unlock lists this generation as experimental">untested generation</span>
           {% elif not c.supported and x.source %}<span class="tag">not supported</span>{% endif %}
@@ -37,7 +38,7 @@
     {% endfor %}
     </tbody>
   </table>
-  {% if x.installed %}<div class="actions"><button class="primary" type="submit" {% if x.busy %}disabled{% endif %}>Save for the next boot</button></div>{% endif %}
+  {% if x.installed and not x.conflict %}<div class="actions"><button class="primary" type="submit" {% if x.busy %}disabled{% endif %}>Save for the next boot</button></div>{% endif %}
 </form>
 {% elif x.checked %}<p class="small muted">No NVIDIA cards found.</p>
 {% endif %}
@@ -55,7 +56,7 @@
 <div class="actions">
   <button hx-post="/ui/unlock/check" hx-target="#unlock" {% if x.busy %}disabled{% endif %} title="List this machine's cards and which ones gpu-unlock supports; changes nothing">Check this machine</button>
   {% if not x.installed %}
-  <button class="primary" hx-post="/ui/unlock/install" hx-target="#unlock" {% if x.busy or x.blocker %}disabled{% endif %}
+  <button class="primary" hx-post="/ui/unlock/install" hx-target="#unlock" {% if x.busy or x.blocker or x.conflict %}disabled{% endif %}
           hx-confirm="Install gpu-unlock {{ x.version }} on the server? It builds a kernel module (a few minutes, and a one-time download of NVIDIA's driver package for its firmware). No card is unlocked until you choose cards and reboot.">Install…</button>
   {% else %}
   {% if x.configured %}<button hx-post="/ui/unlock/set" hx-target="#unlock" {% if x.busy %}disabled{% endif %}

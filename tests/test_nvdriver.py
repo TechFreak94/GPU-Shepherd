@@ -181,3 +181,44 @@ def test_api(tmp_path, monkeypatch):
     r = client.post("/api/v1/nvdriver/off")
     assert r.status_code == 202 and pending(tmp_path) == "off\n"
     assert client.post("/api/v1/nvdriver/reboot").status_code == 400
+
+
+def test_replace_nvidia_driver(ui):
+    client, root = ui
+    write_status(root, installed=False, built=False, nvidia_version="590.44.01", nvidia_loaded="590.44.01")
+    html = client.get("/ui/nvdriver/card").text
+    assert "Replace NVIDIA's driver…" in html and "This server has 590.44.01" in html
+    r = client.post("/ui/nvdriver/install")                                   # wrong driver: replace it first
+    assert r.status_code == 204 and "Replace NVIDIA" in r.headers["HX-Trigger"] and pending(root) == ""
+    r = client.post("/ui/nvdriver/driver")
+    assert r.status_code == 200 and pending(root) == "driver\n" and "Reboot afterwards" in r.headers["HX-Trigger"]
+    done(root)
+
+    write_status(root, installed=False, built=False, nvidia_loaded="590.44.01", driver_replaced=True)
+    html = client.get("/ui/nvdriver/card").text
+    assert "Replace NVIDIA's driver…" not in html and "finish switching NVIDIA" in html
+    assert client.post("/ui/nvdriver/driver").status_code == 204             # already the right one
+    assert client.post("/ui/nvdriver/install").status_code == 200 and pending(root) == "install\n"
+    done(root)
+
+    write_status(root, installed=False, built=False, nvidia_version="590.44.01", driver_blocker="Only apt and dnf")
+    r = client.post("/ui/nvdriver/driver")
+    assert r.status_code == 204 and "Only apt and dnf" in r.headers["HX-Trigger"]
+
+
+def test_tensor_unlock_blocks_it(ui):
+    client, root = ui
+    from gpushepherd import gpu_unlock
+    d = gpu_unlock.folder(root)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "status.json").write_text(json.dumps({"checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                               "installed": True, "service": True, "state": "armed",
+                                               "configured": A, "cards": [{"pci": A, "family": "GA104"}]}))
+    write_status(root)
+    html = client.get("/ui/nvdriver/card").text
+    assert "The tensor unlock is on" in html
+    for action in ("install", "on", "driver"):
+        r = client.post(f"/ui/nvdriver/{action}")
+        assert r.status_code == 204 and "tensor unlock" in r.headers["HX-Trigger"]
+    assert pending(root) == ""
+    assert client.post("/ui/nvdriver/check").status_code == 200              # checking still works

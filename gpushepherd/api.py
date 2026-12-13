@@ -102,6 +102,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
             "update_available": updates.status(store.root).behind,
             "gpus": [g.__dict__ | {"users": snap.gpu_users(g.index)} for g in snap.gpus],
             "gpu_error": snap.gpu_error,
+            "nvidia_driver": updates.driver_status(store.root).as_dict(),
             "instances": {i: {"name": inst.name, "running": bool(snap.states.get(i) and snap.states[i].running),
                               "gpus": snap.allocations.get(i, []), "policy": inst.gpu.model_dump()}
                           for i, inst in snap.instances.items()},
@@ -646,6 +647,24 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         """restart (GPU Shepherd only), reboot or shutdown (the server)."""
         return JSONResponse({"message": svc.power(action)}, status_code=202)
 
+    # ------------------------------------------------------------------ system updates (on the host)
+    @r.get("/api/v1/os-updates")
+    def get_os_updates():
+        """The server's waiting operating system updates, as the host last reported them."""
+        st = svc.os_updates_status()
+        return {"supported": st.supported, "manager": st.manager, "distro": st.distro, "waiting": st.count,
+                "installable": len(st.installable), "held": [p.name for p in st.held], "security": st.security,
+                "packages": [p.__dict__ for p in st.packages], "restart_needed": st.reboot_required,
+                "restart_packages": st.reboot_packages, "auto_security": st.auto_security, "driver_hold": st.driver_hold,
+                "busy": st.busy, "run": st.run, "message": st.message, "checked_at": st.at, "lists_at": st.lists_at,
+                "service": st.service, "command": st.command}
+
+    @r.post("/api/v1/os-updates/{action}")
+    @handle
+    def os_updates_request(request: Request, action: str):
+        """refresh, check (ask the mirrors), install (all but the held NVIDIA driver) or install-all; the host does it."""
+        return JSONResponse({"message": svc.request_os_updates(action)}, status_code=202)
+
     # ------------------------------------------------------------------ Tailscale (on the host)
     @r.get("/api/v1/tailscale")
     def get_tailscale():
@@ -691,7 +710,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         x = svc.unlock_status()
         return {"installed": x.installed, "installed_version": x.installed_version, "version": x.version,
                 "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
-                "service": x.service, "blocker": x.blocker, "reboot_needed": x.reboot_needed,
+                "service": x.service, "blocker": x.blocker, "conflict": x.conflict, "reboot_needed": x.reboot_needed,
                 "checked_at": x.checked_at, "command": x.command,
                 "cards": [{"pci": c.pci, "name": c.name, "family": c.family, "tier": c.tier, "supported": c.supported,
                            "unlocked": c.unlocked, "next_boot": c.configured, "note": c.note} for c in x.cards]}
@@ -712,6 +731,8 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         x = svc.nvdriver_status()
         return {"installed": x.installed, "built": x.built, "built_kernel": x.built_kernel, "kernel": x.kernel,
                 "version": x.version, "nvidia_needed": x.nvidia_needed, "nvidia_version": x.nvidia_version,
+                "nvidia_loaded": x.nvidia_loaded, "driver_ok": x.driver_ok, "driver_blocker": x.driver_blocker,
+                "driver_replaced": x.driver_replaced, "conflict": x.conflict,
                 "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
                 "service": x.service, "blocker": x.blocker, "now": x.active, "next_boot": x.configured,
                 "loaded": x.loaded, "reboot_needed": x.reboot_needed, "checked_at": x.checked_at, "command": x.command,
@@ -720,7 +741,8 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     @r.post("/api/v1/nvdriver/{action}")
     @handle
     def nvdriver_request(request: Request, action: str):
-        """check, install, on, off or uninstall. Switching drivers applies at the next reboot."""
+        """check, driver (put in NVIDIA's driver version nvdriver needs), install, on, off or uninstall.
+        Switching drivers applies at the next reboot."""
         return JSONResponse({"message": svc.request_nvdriver(action)}, status_code=202)
 
     @r.get("/api/v1/changelog")
