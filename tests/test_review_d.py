@@ -206,3 +206,9 @@ def test_the_copy_button_uses_a_data_attribute():
     info = {"name": "App", "where": "its database", "status": "", "accounts": [], "can_reset": False, "instance": "a"}
     html = t.render(result=("Done.", "s3cret&"), info=info, title="Logins")
     assert 'data-copy="s3cret&amp;"' in html and "onclick" not in html
+
+
+def test_notice_is_taken_out_of_the_address_after_showing():
+    """?msg= notices are shown once: app.js strips the parameter so a refresh doesn't bring them back."""
+    js = (ROOT / "gpushepherd" / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'searchParams.has("msg")' in js and "history.replaceState" in js

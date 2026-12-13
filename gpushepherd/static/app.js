@@ -2,6 +2,15 @@
 (function () {
   "use strict";
   const modal = () => document.getElementById("modal");
+  // A notice arrives as ?msg=... after a form redirect. Show it once, then take it out of the address
+  // bar, so a refresh (or a copied link) doesn't bring back a notice about something already dealt with.
+  try {
+    const here = new URL(window.location.href);
+    if (here.searchParams.has("msg")) {
+      here.searchParams.delete("msg");
+      window.history.replaceState(window.history.state, "", here.pathname + here.search + here.hash);
+    }
+  } catch (e) { /* an old browser: the notice just stays in the address */ }
   // the update progress keeps asking while GPU Shepherd restarts: don't report each failed try
   // (registered before the toast below, so it can stop it)
   document.addEventListener("htmx:sendError", (e) => {
