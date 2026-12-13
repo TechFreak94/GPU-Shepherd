@@ -6,9 +6,13 @@ does the work, and the two sides talk through files in <data dir>/nvdriver/ (the
 and outside the container), like gpu_unlock.py and gpu-unlock.sh:
 
   status.json  written by nvdriver.sh after every action and at boot (see write_status there)
-  request      written here: one line, "check", "install", "on", "off" or "uninstall"; a systemd
+  request      written here: one line, "check", "driver", "install", "on", "off" or "uninstall"; a systemd
                path unit installed with dashboard updates (or `nvdriver.sh --install-service`) runs it
   log.txt      the output of the last action asked for here
+
+nvdriver replaces only NVIDIA's kernel module, so NVIDIA's libraries must be the one version it was
+written for (nvidia_needed). "driver" has nvdriver.sh put that version in place of the installed
+driver (NVIDIA's own installer, with apt kept from installing the distribution's driver over it).
 
 Switching drivers takes effect at the next reboot. The safety state nvdriver.sh keeps ("state"):
 off, armed (set for the next boot), trying (the first boot with it, checked after 10 minutes),
@@ -23,7 +27,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ACTIONS = ("check", "install", "on", "off", "uninstall")
+ACTIONS = ("check", "driver", "install", "on", "off", "uninstall")
 PCI = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$")
 STALE_REQUEST = 120         # seconds: a request nobody picked up means the host service isn't there
 STUCK = 3 * 3600            # seconds: a build that reported nothing for this long has died
@@ -57,10 +61,14 @@ class NvdriverStatus:
     version: str = ""                   # the version nvdriver.sh installs (its pin)
     commit: str = ""
     nvidia_needed: str = ""             # the NVIDIA driver version nvdriver works with
-    nvidia_version: str = ""            # the one this machine has
+    nvidia_version: str = ""            # the one this machine has (its libraries)
+    nvidia_loaded: str = ""             # NVIDIA's kernel module running now (older until a reboot after a switch)
+    driver_blocker: str = ""            # why nvdriver.sh can't replace NVIDIA's driver here
+    driver_replaced: bool = False       # nvdriver.sh installed NVIDIA's driver nvidia_needed itself
     source: bool = False
     bootloader: str = ""
     blocker: str = ""                   # why it can't be installed or turned on here
+    conflict: str = ""                  # the tensor unlock is on (filled in by the service, from gpu-unlock's status)
     service: bool = False               # the host service for dashboard requests is installed
     active: bool = False                # this boot asked for nvdriver
     configured: bool = False            # the next boot asks for it
@@ -85,6 +93,21 @@ class NvdriverStatus:
     @property
     def reboot_needed(self) -> bool:
         return self.active != self.configured
+
+    @property
+    def driver_ok(self) -> bool:
+        """NVIDIA's installed driver is the version nvdriver works with."""
+        return bool(self.nvidia_needed) and self.nvidia_version == self.nvidia_needed
+
+    @property
+    def driver_reboot(self) -> bool:
+        """NVIDIA's driver was switched, and the old one still runs until a reboot."""
+        return bool(self.nvidia_loaded and self.nvidia_version) and self.nvidia_loaded != self.nvidia_version
+
+    @property
+    def in_use(self) -> bool:
+        """nvdriver runs now, is set for the next boot, or is being tried: NVIDIA's own module isn't in charge."""
+        return self.active or self.configured or self.loaded or self.state in ("armed", "trying", "on")
 
     @property
     def outdated(self) -> bool:
@@ -134,10 +157,11 @@ def status(root: Path, now: float | None = None) -> NvdriverStatus:
     if isinstance(raw, dict):
         st.checked = True
         for key in ("checked_at", "run", "message", "built_commit", "built_kernel", "kernel", "version", "commit",
-                    "nvidia_needed", "nvidia_version", "bootloader", "blocker", "state", "note", "repo"):
+                    "nvidia_needed", "nvidia_version", "nvidia_loaded", "driver_blocker", "bootloader", "blocker",
+                    "state", "note", "repo"):
             setattr(st, key, str(raw.get(key) or ""))
         st.state = st.state or "off"
-        for key in ("installed", "built", "source", "service", "active", "configured", "loaded"):
+        for key in ("installed", "built", "source", "service", "active", "configured", "loaded", "driver_replaced"):
             setattr(st, key, raw.get(key) is True)
         for c in raw.get("cards") or []:
             if not isinstance(c, dict) or not PCI.match(str(c.get("pci") or "")):

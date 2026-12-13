@@ -178,6 +178,7 @@ json_str() {   # a JSON string literal
 # leaves it without rules) is kept; delete the file and the next run puts the hold back.
 DRIVER_HOLD=$T/etc/apt/apt.conf.d/51gpu-shepherd-nvidia
 DRIVER_AUTO=""          # --driver-auto-updates hold|allow
+NVDRIVER_HOLD=$T/etc/apt/apt.conf.d/52gpu-shepherd-nvdriver   # nvdriver.sh's: no new kernel while it is installed
 NVIDIA_PKG='^(?!(lib)?nvidia-container).*(nvidia|libcuda|libnvcuvid|libnvoptix)'
 nvidia_debs() {   # the installed NVIDIA driver packages (not the Container Toolkit), one per line
     have dpkg-query || return 0
@@ -286,11 +287,14 @@ os_upgradable() {   # "name suites new-version installed-version" per waiting up
         sed -n 's|^\([^/ ]*\)/\([^ ]*\) \([^ ]*\) [^ ]* \[upgradable from: \([^]]*\)\]$|\1 \2 \3 \4|p' || true
 }
 OS_HOLD_ON=0; OS_HOLD_KERNEL=0
-os_hold_rules() {   # which updates the driver hold keeps back (sets OS_HOLD_ON and OS_HOLD_KERNEL)
+os_hold_rules() {   # which updates the driver holds keep back (sets OS_HOLD_ON and OS_HOLD_KERNEL)
     OS_HOLD_ON=0; OS_HOLD_KERNEL=0
-    driver_hold_active || return 0
-    OS_HOLD_ON=1
-    if grep -q '"\^linux-' "$DRIVER_HOLD" 2>/dev/null; then OS_HOLD_KERNEL=1; fi
+    if driver_hold_active; then
+        OS_HOLD_ON=1
+        if grep -q '"\^linux-' "$DRIVER_HOLD" 2>/dev/null; then OS_HOLD_KERNEL=1; fi
+    fi
+    # The community driver (nvdriver.sh) is built for the running kernel: kernels wait while it is installed.
+    if grep -qs '"\^linux-' "$NVDRIVER_HOLD"; then OS_HOLD_ON=1; OS_HOLD_KERNEL=1; fi
 }
 os_held() {   # os_held KIND: true if the driver hold keeps this kind of update back
     [ "$OS_HOLD_ON" -eq 1 ] && { [ "$1" = driver ] || { [ "$1" = kernel ] && [ "$OS_HOLD_KERNEL" -eq 1 ]; }; }
@@ -394,7 +398,7 @@ os_request() {   # os_request refresh|check|install|install-all, asked from the 
     write_driver_status
     if [ "$ok" -eq 1 ]; then
         echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) done"
-        write_os_status done "Installed $(( before > after ? before - after : 0 )) update(s)."
+        write_os_status "done" "Installed $(( before > after ? before - after : 0 )) update(s)."
     else
         write_os_status failed "Some updates could not be installed; see the log."
     fi

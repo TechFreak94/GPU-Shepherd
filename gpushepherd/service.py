@@ -2312,6 +2312,10 @@ class Shepherd:
         st = gpu_unlock.status(self.store.root)
         if not st.repo:
             st.repo = updates.status(self.store.root).repo
+        if nvdriver.status(self.store.root).in_use:
+            st.conflict = ("The community NVIDIA driver (nvdriver) is in use or set for the next boot. Tensor unlock works "
+                           "only with NVIDIA's own driver: choose Back to NVIDIA's driver under Community NVIDIA driver, "
+                           "and reboot first.")
         return st
 
     def request_unlock(self, action: str, cards: list[str] | None = None) -> str:
@@ -2327,6 +2331,8 @@ class Shepherd:
             raise Problem("gpu-unlock is already being changed; wait for it to finish.", "warn", 409)
         if action in ("install", "set") and st.blocker:
             raise Problem(st.blocker, "warn", 409)
+        if st.conflict and (action == "install" or (action == "set" and any(c.strip() for c in cards or []))):
+            raise Problem(st.conflict, "warn", 409)
         if action == "install" and not st.supported and st.source:
             raise Problem("None of this machine's NVIDIA cards is supported by gpu-unlock (RTX 20, 30 and 40 are; RTX 50 isn't).",
                           "warn", 409)
@@ -2358,6 +2364,9 @@ class Shepherd:
         st = nvdriver.status(self.store.root)
         if not st.repo:
             st.repo = updates.status(self.store.root).repo
+        if gpu_unlock.status(self.store.root).in_use:
+            st.conflict = ("The tensor unlock is on or set for the next boot. It needs NVIDIA's own driver, so the two don't "
+                           "go together: turn it off for every card under Tensor unlock, and reboot first.")
         return st
 
     def request_nvdriver(self, action: str) -> str:
@@ -2371,8 +2380,18 @@ class Shepherd:
                           f"server run: {st.command} --install-service", "warn", 409)
         if st.busy:
             raise Problem("nvdriver is already being changed; wait for it to finish.", "warn", 409)
-        if action in ("install", "on") and st.blocker:
+        if action in ("driver", "install", "on") and st.blocker:
             raise Problem(st.blocker, "warn", 409)
+        if action in ("driver", "install", "on") and st.conflict:
+            raise Problem(st.conflict, "warn", 409)
+        if action == "driver":
+            if st.driver_blocker:
+                raise Problem(st.driver_blocker, "warn", 409)
+            if st.driver_ok:
+                raise Problem(f"NVIDIA's driver {st.nvidia_needed} is already installed.", "info", 409)
+        if action in ("install", "on") and st.checked and not st.driver_ok:
+            raise Problem(f"nvdriver works with NVIDIA's driver {st.nvidia_needed} only, and the server has "
+                          f"{st.nvidia_version or 'none'}. Replace NVIDIA's driver first.", "warn", 409)
         if action == "on":
             if not st.built:
                 raise Problem("Install nvdriver first." if not st.installed else
@@ -2390,6 +2409,8 @@ class Shepherd:
         nvdriver.request(self.store.root, action)
         log.info("nvdriver: %s requested", action)
         return {"check": "Checking this machine…",
+                "driver": (f"Replacing NVIDIA's driver with {st.nvidia_needed or 'the version nvdriver needs'} "
+                           "(several minutes). Reboot afterwards to use it."),
                 "install": "Installing nvdriver (the first build installs Rust and can take a while)…",
                 "on": "Saving: nvdriver from the next boot. Reboot to switch.",
                 "off": "Saving: NVIDIA's own driver from the next boot.",

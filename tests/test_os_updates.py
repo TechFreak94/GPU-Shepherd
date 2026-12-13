@@ -191,3 +191,33 @@ def test_update_sh_lists_and_installs_keeping_the_driver(tmp_path):
     subprocess.run(["bash", str(clone / "update.sh"), "--gpu-links"], env=env, capture_output=True, text=True)
     st = os_updates.status(data)
     assert st.run == "done" and st.message == "Installed 2 update(s)." and st.count == 2
+
+
+@pytest.mark.skipif(not shutil.which("git") or not shutil.which("flock"), reason="needs git and flock")
+def test_update_sh_holds_kernels_while_the_community_driver_is_installed(tmp_path):
+    """nvdriver.sh's unattended-upgrades file holds kernels (nvidia_rs is built for one): the card says so."""
+    machine, bin_dir, data, clone = (tmp_path / n for n in ("machine", "bin", "data", "clone"))
+    for d in (machine / "etc/apt/apt.conf.d", machine / "var/cache/apt", machine / "var/run", bin_dir, data, clone):
+        d.mkdir(parents=True)
+    (machine / "proc").mkdir()
+    (machine / "proc/version").write_text("Linux version 6.8")
+    (machine / "etc/os-release").write_text('PRETTY_NAME="Ubuntu 24.04 LTS"\n')
+    (machine / "var/cache/apt/pkgcache.bin").write_text("")
+    (machine / "etc/apt/apt.conf.d/52gpu-shepherd-nvdriver").write_text(
+        'Unattended-Upgrade::Package-Blacklist {\n    "^linux-(image|headers|modules)";\n};\n')
+    lines = ["curl/noble-updates 8.5.0-2u6 amd64 [upgradable from: 8.5.0-2u5]",
+             "linux-generic/noble-updates 6.8.0.51 amd64 [upgradable from: 6.8.0.50]"]
+    tools = {"docker": "exit 0", "dpkg-query": "exit 0",       # NVIDIA's driver came from its own installer
+             "apt": f'printf "%s\\n" {" ".join(repr(x) for x in lines)}'}
+    for name, body in tools.items():
+        (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    shutil.copy(ROOT / "update.sh", clone / "update.sh")
+    subprocess.run(["git", "init", "-q"], cwd=clone, check=True)
+    (clone / "compose.yaml").write_text(f"    environment:\n      SHEPHERD_DATA_DIR: {data}\n")
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "UPDATE_TEST_ROOT": str(machine)}
+    os_updates.request(data, "refresh")
+    r = subprocess.run(["bash", str(clone / "update.sh"), "--from-dashboard"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    st = os_updates.status(data)
+    assert {p.name: (p.kind, p.held) for p in st.packages} == {"curl": ("", False), "linux-generic": ("kernel", True)}

@@ -197,7 +197,7 @@ dashboard updates (`service` below). Every change applies at the next reboot.
 
 | Request | What it does |
 |---|---|
-| `GET /api/v1/gpu-unlock` | `installed`, `installed_version`, `version` (the one that gets installed), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker` (why it can't be installed here), `reboot_needed`, `checked_at`, `command` (to run on the host) and the `cards`: `pci`, `name`, `family`, `tier` (`stable` or `experimental`), `supported`, `unlocked` (now), `next_boot`, `note`. |
+| `GET /api/v1/gpu-unlock` | `installed`, `installed_version`, `version` (the one that gets installed), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker` (why it can't be installed here), `conflict` (the community driver is in use), `reboot_needed`, `checked_at`, `command` (to run on the host) and the `cards`: `pci`, `name`, `family`, `tier` (`stable` or `experimental`), `supported`, `unlocked` (now), `next_boot`, `note`. |
 | `POST /api/v1/gpu-unlock/check` | List this machine's cards and which ones are supported. Changes nothing (`202`). |
 | `POST /api/v1/gpu-unlock/install`, `.../uninstall` | Build and install gpu-unlock (no card is unlocked yet), or turn it off and remove it (`202`). |
 | `POST /api/v1/gpu-unlock/set` | `{"cards": ["0000:01:00.0"]}`: unlock these cards from the next boot; `[]` unlocks none (`202`). |
@@ -209,8 +209,8 @@ reboot rule as tensor unlock. Not part of the MCP server.
 
 | Request | What it does |
 |---|---|
-| `GET /api/v1/nvdriver` | `installed`, `built` (for the running kernel), `built_kernel`, `kernel`, `version` (the one that gets installed), `nvidia_needed` and `nvidia_version` (NVIDIA's driver it needs, and the one this machine has), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker`, `now` (this boot uses it), `next_boot`, `loaded`, `reboot_needed`, `checked_at`, `command` and the `cards`: `pci`, `name`, `driver` (`nvidia`, `nvidia_rs` or empty). |
-| `POST /api/v1/nvdriver/{action}` | `check` (changes nothing), `install` (build it; not used yet), `on` (use it from the next boot), `off` (NVIDIA's driver from the next boot) or `uninstall` (`202`). |
+| `GET /api/v1/nvdriver` | `installed`, `built` (for the running kernel), `built_kernel`, `kernel`, `version` (the one that gets installed), `nvidia_needed` and `nvidia_version` (NVIDIA's driver it needs, and the one this machine has), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker`, `conflict` (the tensor unlock is on), `nvidia_loaded`, `driver_ok`, `driver_blocker`, `driver_replaced`, `now` (this boot uses it), `next_boot`, `loaded`, `reboot_needed`, `checked_at`, `command` and the `cards`: `pci`, `name`, `driver` (`nvidia`, `nvidia_rs` or empty). |
+| `POST /api/v1/nvdriver/{action}` | `check` (changes nothing), `driver` (replace NVIDIA's driver with `nvidia_needed`), `install` (build it; not used yet), `on` (use it from the next boot), `off` (NVIDIA's driver from the next boot) or `uninstall` (`202`). |
 
 ## Updates
 

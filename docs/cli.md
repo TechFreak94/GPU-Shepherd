@@ -147,6 +147,7 @@ drivers takes effect at the next reboot.
 
 ```bash
 sudo ./nvdriver.sh --check      # what this machine has; changes nothing
+sudo ./nvdriver.sh --nvidia-driver   # replace NVIDIA's driver with 580.178.04, the version it needs
 sudo ./nvdriver.sh --install    # build the pinned version (not used yet)
 sudo ./nvdriver.sh --on         # use it from the next boot
 sudo ./nvdriver.sh --off        # NVIDIA's own driver from the next boot (the rollback)
@@ -155,6 +156,7 @@ sudo ./nvdriver.sh --off        # NVIDIA's own driver from the next boot (the ro
 | Option | What it does |
 |---|---|
 | `--check` | Shows the cards, what is installed and what the next boot uses. Changes nothing. |
+| `--nvidia-driver` | Removes the installed NVIDIA driver packages and installs 580.178.04 with NVIDIA's own installer (used from the next boot); apt is kept from installing another NVIDIA driver over it. |
 | `--install` | Builds and installs a fixed, reviewed version of nvdriver for the running kernel. |
 | `--on`, `--off` | Use nvdriver, or NVIDIA's driver, from the next boot. |
 | `--uninstall` | `--off`, then removes what `--install` added. |

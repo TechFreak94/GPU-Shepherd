@@ -710,7 +710,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         x = svc.unlock_status()
         return {"installed": x.installed, "installed_version": x.installed_version, "version": x.version,
                 "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
-                "service": x.service, "blocker": x.blocker, "reboot_needed": x.reboot_needed,
+                "service": x.service, "blocker": x.blocker, "conflict": x.conflict, "reboot_needed": x.reboot_needed,
                 "checked_at": x.checked_at, "command": x.command,
                 "cards": [{"pci": c.pci, "name": c.name, "family": c.family, "tier": c.tier, "supported": c.supported,
                            "unlocked": c.unlocked, "next_boot": c.configured, "note": c.note} for c in x.cards]}
@@ -731,6 +731,8 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         x = svc.nvdriver_status()
         return {"installed": x.installed, "built": x.built, "built_kernel": x.built_kernel, "kernel": x.kernel,
                 "version": x.version, "nvidia_needed": x.nvidia_needed, "nvidia_version": x.nvidia_version,
+                "nvidia_loaded": x.nvidia_loaded, "driver_ok": x.driver_ok, "driver_blocker": x.driver_blocker,
+                "driver_replaced": x.driver_replaced, "conflict": x.conflict,
                 "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
                 "service": x.service, "blocker": x.blocker, "now": x.active, "next_boot": x.configured,
                 "loaded": x.loaded, "reboot_needed": x.reboot_needed, "checked_at": x.checked_at, "command": x.command,
@@ -739,7 +741,8 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     @r.post("/api/v1/nvdriver/{action}")
     @handle
     def nvdriver_request(request: Request, action: str):
-        """check, install, on, off or uninstall. Switching drivers applies at the next reboot."""
+        """check, driver (put in NVIDIA's driver version nvdriver needs), install, on, off or uninstall.
+        Switching drivers applies at the next reboot."""
         return JSONResponse({"message": svc.request_nvdriver(action)}, status_code=202)
 
     @r.get("/api/v1/changelog")

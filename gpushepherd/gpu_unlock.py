@@ -78,6 +78,7 @@ class UnlockStatus:
     source: bool = False                # the pinned source is downloaded, so supported cards are known
     bootloader: str = ""
     blocker: str = ""                   # why it can't be installed here
+    conflict: str = ""                  # the community driver is in use (filled in by the service, from nvdriver's status)
     service: bool = False               # the host service for dashboard requests is installed
     state: str = "off"
     note: str = ""
@@ -105,6 +106,11 @@ class UnlockStatus:
     @property
     def reboot_needed(self) -> bool:
         return any(c.reboot_needed for c in self.cards)
+
+    @property
+    def in_use(self) -> bool:
+        """A card is unlocked now or from the next boot, or the unlock is being tried."""
+        return bool(self.active or self.configured) or any(c.unlocked for c in self.cards) or self.state in ("armed", "trying", "on")
 
     @property
     def command(self) -> str:

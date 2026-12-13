@@ -394,7 +394,11 @@ limits NVIDIA puts on GeForce cards, such as copies straight between two cards.
   can leave the server without GPUs or make it hang. It works only with NVIDIA's driver 580.178.04, builds
   a kernel module (and installs Rust and the build tools to do it) and adds an option to the boot line.
   It isn't made by NVIDIA or GPU Shepherd: use it at your own risk. It can't be used together with
-  [Tensor unlock](#tensor-unlock).
+  [Tensor unlock](#tensor-unlock): each one's buttons stay off while the other is on.
+- **NVIDIA's driver:** on a server with another NVIDIA driver version, *Replace NVIDIA's driver* removes
+  the installed driver packages and installs 580.178.04 with NVIDIA's own installer (apt and dnf machines).
+  apt then won't install another NVIDIA driver over it, and while nvdriver is installed, automatic updates
+  leave the kernel alone. The new driver is used from the next boot; *Remove* keeps it.
 - **Reboot:** *Install* builds it but changes nothing. *Use from the next boot* and *Back to NVIDIA's
   driver* apply at the next reboot. The card table shows each card's driver now and after the reboot, and
   the GPU tiles get a badge.
