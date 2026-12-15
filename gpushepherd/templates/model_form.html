@@ -73,6 +73,8 @@
     </div>
     <label class="check" style="margin-top:10px"><input type="checkbox" name="keep_loaded" {{ "checked" if f.keep_loaded }}> Keep loaded beside other models</label>
     <div class="hint">Normally loading one model unloads the last. A small embeddings model can stay loaded next to the chat model instead (give it 0 layers on the GPU below so it runs on the CPU).</div>
+    {% if inst.gpu.vendor == "mixed" %}<label class="check" style="margin-top:8px"><input type="checkbox" name="spread_experts" {{ "checked" if f.spread_experts }}> Experts on the other GPUs (MoE models)</label>
+    <div class="hint">Keeps the model's layers and context on the main GPU and runs its experts on the other GPUs.</div>{% endif %}
     <label class="check" style="margin-top:8px"><input type="checkbox" name="preload" {{ "checked" if f.preload }}> Load as soon as the server starts</label>
     <div class="hint">The first request doesn't wait for it to load. Only the models ticked here are ready when the server starts; any other model, kept-loaded ones too, loads when a tag or ID first asks for it. Pick one model to swap with, plus any kept-loaded ones.</div>
   </div>

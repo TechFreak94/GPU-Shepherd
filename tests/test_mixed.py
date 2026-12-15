@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 import yaml
-
+from test_app import stack  # noqa: F401 - the app fixture
 from gpushepherd import gpu as gpu_mod, instance_templates as tpl
 from gpushepherd.backend import FakeBackend
 from gpushepherd.config import Catalog, CatalogModel, ConfigError, GpuPolicy, Instance, Store
@@ -171,3 +171,48 @@ def test_template_installs_on_every_gpu():
     assert list(tpl.gpu_choices([], t)) == ["all"]
     with pytest.raises(ConfigError, match="needs an NVIDIA GPU and an AMD GPU"):
         tpl.build(t, f, tpl.Machine(gpu_mem_gb=[8.0], gpu_indices=[0], instances={}, servers={}, model_sizes={}))
+
+
+def test_mixed_forms_round_trip(stack, monkeypatch): # noqa: F811 - the fixture
+    from test_app import HX, login
+    monkeypatch.setenv("SHEPHERD_FAKE_AMD_GPUS", "2x8192:AMD Radeon RX 580")
+    monkeypatch.setattr(gpu_mod, "_cache", (0.0, [], ""))
+    _app, client, _backend, data = stack
+    login(client)
+    form = {"editing": "0", "kind": "llama-swap", "id": "mx", "name": "MX", "image": "x", "ports": "8099:8080",
+            "gpu_mode": "fixed", "gpu_vendor": "mixed", "primary_gpu": "1", "gpu_list": ["0", "1", "100", "101"],
+            "priority": "50", "min_gpus": "1", "max_gpus": "0", "open_path": "/"}
+    assert client.post("/instances/save", headers=HX, data=form).status_code == 204
+    saved = yaml.safe_load((data / "instances" / "mx.yaml").read_text())["gpu"]
+    assert saved["vendor"] == "mixed" and saved["primary_gpu"] == 1
+
+    page = client.get("/instances/mx/edit").text
+    assert 'value="mixed" selected' in page and 'value="1" selected' in page and "Main GPU" in page
+    assert "Every NVIDIA and AMD GPU" in client.get("/apps").text
+    assert "GPU 1 is the main one" in client.get("/").text
+
+    # an empty main GPU means the first NVIDIA one; another kind drops it
+    assert client.post("/instances/save", headers=HX, data=dict(form, editing="1", primary_gpu="")).status_code == 204
+    assert yaml.safe_load((data / "instances" / "mx.yaml").read_text())["gpu"]["primary_gpu"] is None
+    assert client.post("/instances/save", headers=HX, data=dict(form, editing="1", gpu_vendor="amd",
+                                                                gpu_list=["100"])).status_code == 204
+    assert yaml.safe_load((data / "instances" / "mx.yaml").read_text())["gpu"]["primary_gpu"] is None
+
+    # ordinary servers show neither the mixed option nor the main GPU choice
+    assert "NVIDIA + AMD together" not in client.get("/instances/comfyui/edit").text
+
+    # the experts box shows on a mixed server only, and a server of another kind keeps the stored value
+    client.post("/instances/save", headers=HX, data=dict(form, editing="1", gpu_vendor="mixed"))
+    model = {"original_id": "", "id": "m", "name": "M", "file": "/models/m.gguf", "ctx_size": "4096"}
+    assert "Experts on the other GPUs" in client.get("/instances/mx/models/edit").text
+    assert client.post("/instances/mx/models/save", headers=HX, data=model).status_code == 204
+    cat = lambda: yaml.safe_load((data / "catalogs" / "mx.yaml").read_text())["models"][0]  # noqa: E731
+    assert cat()["spread_experts"] is False                      # the box was left empty
+    assert client.post("/instances/mx/models/save", headers=HX,
+                       data=dict(model, original_id="m", spread_experts="on")).status_code == 204
+    assert cat()["spread_experts"] is True
+    assert "Experts on the other GPUs" not in client.get("/instances/llm/models/edit").text
+    client.post("/instances/save", headers=HX, data=dict(form, editing="1", gpu_vendor="amd", gpu_list=["100"]))
+    assert "Experts on the other GPUs" not in client.get("/instances/mx/models/edit").text
+    client.post("/instances/mx/models/save", headers=HX, data=dict(model, original_id="m"))
+    assert cat()["spread_experts"] is True
