@@ -22,6 +22,7 @@ FALLBACK_PER_TOKEN = 160_000      # KV bytes per token at f16 when a file can't 
 class Shape:
     kv_layers: float          # layers that keep a KV cache (hybrid models: only the attention ones)
     kv_width: int             # K + V values per token and layer, over all KV heads
+    moe_layers: int = 0       # a mixture-of-experts model's layers (the ones that can hold experts); 0 = not MoE
 
     def kv_bytes(self, ctx: int, cache_type: str = "f16") -> int:
         return int(ctx * self.kv_layers * self.kv_width * KV_BYTES.get(cache_type, 2.0))
@@ -52,6 +53,13 @@ def shape(path: str) -> Shape | None:
     return result
 
 
+def moe_layers(path: str) -> int:
+    """A mixture-of-experts model's layer count (where its expert tensors are); 0 if it isn't one or
+    the file can't be read."""
+    s = shape(path)
+    return s.moe_layers if s else 0
+
+
 def kv_bytes(path: str, ctx: int, cache_type: str = "f16") -> int:
     """KV cache for `ctx` tokens; a guess for an average model when the header can't be read."""
     s = shape(path)
@@ -62,7 +70,7 @@ def kv_bytes(path: str, ctx: int, cache_type: str = "f16") -> int:
 
 def metadata(fh, wanted: tuple[str, ...] = ("general.architecture",), keep_suffixes: tuple[str, ...] = (
         ".block_count", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length",
-        ".attention.value_length", ".embedding_length", ".full_attention_interval")) -> dict:
+        ".attention.value_length", ".embedding_length", ".full_attention_interval", ".expert_count")) -> dict:
     """The header's keys that describe the model's layers (big arrays like the vocabulary are skipped)."""
     if fh.read(4) != MAGIC:
         raise ValueError("not a GGUF file")
@@ -132,4 +140,6 @@ def _shape(meta: dict) -> Shape | None:
         kv_layers = min(kv_layers, -(-layers // interval))
     if not kv_heads or not (k_len + v_len):
         return None
-    return Shape(kv_layers=kv_layers, kv_width=int(kv_heads) * int(k_len + v_len))
+    experts = meta.get(f"{arch}.expert_count") or 0
+    return Shape(kv_layers=kv_layers, kv_width=int(kv_heads) * int(k_len + v_len),
+                 moe_layers=int(layers) if isinstance(experts, int) and experts > 1 else 0)

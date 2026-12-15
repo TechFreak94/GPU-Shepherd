@@ -43,6 +43,9 @@ MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
 # 101...), so neither kind renumbers the other when one goes missing (see gpu.py)
 AMD_BASE = 100
 VENDORS = ("nvidia", "amd")
+# a model server can also run on both kinds at once ("mixed": llama.cpp's Vulkan build sees NVIDIA
+# and AMD GPUs alike). It is planned with each kind's own apps (scheduler.py).
+POLICY_VENDORS = VENDORS + ("mixed",)
 
 
 def gpu_vendor(index: int) -> str:
@@ -105,7 +108,10 @@ class GpuPolicy(BaseModel):
     vram_gb       one-GPU elastic only: the most video memory it uses. Instances with a budget can
                   share a GPU, as many as fit in its memory; 0 = it needs a GPU of its own
     vendor        which kind of GPU it runs on: nvidia (CUDA) or amd (Vulkan, or ROCm). Each kind
-                  is planned on its own: an app only ever gets GPUs of its kind
+                  is planned on its own: an app only ever gets GPUs of its kind. mixed: a Llama Swap
+                  on both kinds at once (Vulkan), with fixed GPUs of both kinds
+    primary_gpu   mixed only: the NVIDIA GPU that keeps the models' attention layers and context;
+                  None = the first NVIDIA GPU in `gpus`. The others hold MoE models' experts
     """
     mode: Literal["none", "fixed", "elastic"] = "none"
     gpus: list[int] = []
@@ -114,7 +120,8 @@ class GpuPolicy(BaseModel):
     priority: int = Field(default=50, ge=0, le=100)
     cpu_fallback: bool = False
     vram_gb: float = Field(default=0, ge=0, le=1024)
-    vendor: Literal["nvidia", "amd"] = "nvidia"
+    vendor: Literal["nvidia", "amd", "mixed"] = "nvidia"
+    primary_gpu: int | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "GpuPolicy":
@@ -124,7 +131,18 @@ class GpuPolicy(BaseModel):
             raise ValueError("max GPUs must be 0 (no limit) or at least min GPUs")
         if len(set(self.gpus)) != len(self.gpus):
             raise ValueError("a GPU is listed twice")
-        other = [g for g in self.gpus if gpu_vendor(g) != self.vendor]
+        if self.vendor == "mixed":
+            if self.mode != "fixed":
+                raise ValueError("a server on NVIDIA and AMD GPUs together needs fixed GPUs")
+            kinds = {gpu_vendor(g) for g in self.gpus}
+            if kinds != {"nvidia", "amd"}:
+                raise ValueError("a server on NVIDIA and AMD GPUs together needs at least one GPU of each kind")
+            if self.primary_gpu is not None and (self.primary_gpu not in self.gpus
+                                                 or gpu_vendor(self.primary_gpu) != "nvidia"):
+                raise ValueError("the main GPU must be one of its NVIDIA GPUs")
+        elif self.primary_gpu is not None:
+            raise ValueError("only a server on NVIDIA and AMD GPUs together has a main GPU")
+        other = [g for g in self.gpus if not self.takes(g)]
         if other:
             raise ValueError(f"{', '.join(map(gpu_label, other))} is not an {self.vendor.upper()} GPU")
         if self.vram_gb and not (self.mode == "elastic" and self.max_gpus == 1):
@@ -133,6 +151,19 @@ class GpuPolicy(BaseModel):
         if self.cpu_fallback and self.mode != "elastic":
             raise ValueError("only an elastic instance can fall back to the CPU")
         return self
+
+    def takes(self, index: int) -> bool:
+        """Whether a GPU is of a kind this instance runs on."""
+        return self.vendor == "mixed" or gpu_vendor(index) == self.vendor
+
+    @property
+    def primary(self) -> int | None:
+        """mixed: the main GPU (primary_gpu, else its first NVIDIA one); None for other kinds."""
+        if self.vendor != "mixed":
+            return None
+        if self.primary_gpu is not None:
+            return self.primary_gpu
+        return min((g for g in self.gpus if gpu_vendor(g) == "nvidia"), default=None)
 
     @property
     def shares(self) -> bool:
@@ -225,6 +256,8 @@ class Instance(BaseModel):
         hosts = [p.host for p in self.ports]
         if len(hosts) != len(set(hosts)):
             raise ValueError("a host port is used twice")
+        if self.gpu.vendor == "mixed" and self.kind != "llama-swap":
+            raise ValueError("only a Llama Swap model server can use NVIDIA and AMD GPUs together")
         return self
 
     @field_validator("devices")
@@ -286,6 +319,9 @@ class CatalogModel(BaseModel):
     ttl: int = Field(default=0, ge=0, le=604_800)   # unload after this many idle seconds; 0 = stay loaded
     keep_loaded: bool = False          # stays loaded beside other models instead of swapping them out
     preload: bool = False              # loaded as soon as the server starts
+    # on a server with NVIDIA and AMD GPUs together: a MoE model keeps its attention layers and
+    # context on the main GPU and its experts on the others (see connectors/llamaswap.py)
+    spread_experts: bool = True
 
     def offload_for(self, gpu_count: int) -> OffloadRule | None:
         """The rule with the highest min_gpus that gpu_count reaches, like AutoAlias.resolve()."""

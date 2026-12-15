@@ -710,7 +710,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                     suggested=suggested, models_root=tpl.MODELS_IN_CONTAINER,
                     file_notes=notes, gpu_choices=choices, offload_choices=tpl.OFFLOAD_CHOICES,
                     servers=[(k, v["name"]) for k, v in m.servers.items()], comfy=comfy,
-                    gpus=[g for g in gpus if g.vendor == t.vendor],
+                    gpus=[g for g in gpus if t.vendor in (g.vendor, "mixed")],
                     speech=list(tpl.speech_servers(m).items()),
                     new_server=tpl.NEW_SERVER, bundled=tpl.get(tpl.BUNDLED_SERVER), slots=tpl.slots(t),
                     companions=[tpl.get(c) for c in t.companions],
@@ -868,7 +868,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         loaded, err = svc.loaded(iid, cat, states)
         files, notes = llamaswap.local_model_files(inst)
         machine_gpus = [] if running else gpu_mod.query()[0]
-        preview_gpus = gpu_count or max(len([g for g in machine_gpus if g.vendor == inst.gpu.vendor]), 1)
+        preview_gpus = gpu_count or max(len([g for g in machine_gpus if inst.gpu.takes(g.index)]), 1)
         threads = cat.threads or 8
         return {"inst": inst, "cat": cat, "running": running, "gpu_count": gpu_count, "loaded": loaded,
                 "models_error": err, "files": files, "file_notes": notes, "missing": svc.missing_files(iid),
@@ -948,7 +948,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     def offload_rows(rules: dict, vendor: str = "nvidia") -> list[dict]:
         """One form row per GPU count this machine can give a model server (1..number of its kind of
         GPUs), plus any count a saved rule mentions. Values are strings, as the form posts them."""
-        top = max([len([g for g in engine.snapshot().gpus if g.vendor == vendor]), 1] + [int(k) for k in rules])
+        top = max([len([g for g in engine.snapshot().gpus if vendor in (g.vendor, "mixed")]), 1] + [int(k) for k in rules])
         rows = []
         for n in range(1, top + 1):
             r = rules.get(n)

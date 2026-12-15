@@ -1066,6 +1066,7 @@ class Shepherd:
         nvidia = [g.mem_total / 1024 for g in gpus if g.vendor == "nvidia"]
         m = tpl.Machine(gpu_mem_gb=nvidia, instances=instances, servers=servers, model_sizes={}, ram_gb=ram,
                         amd_gpu_mem_gb=[g.mem_total / 1024 for g in gpus if g.vendor == "amd"],
+                        gpu_indices=sorted(g.index for g in gpus),
                         suggestions=self.hf_picks(nvidia, ram))
         for cid in tpl.comfyui_instances(m):        # the checkpoints Open WebUI can make pictures with
             v = next((v for v in instances[cid].volumes if v.container.rstrip("/").endswith("ComfyUI/models")), None)
@@ -1691,7 +1692,7 @@ class Shepherd:
 
     def _suggestions(self, iid: str) -> tuple[Instance, Catalog, list[tuning.Suggestion]]:
         inst, cat = self.server(iid)
-        gpus = sorted((g for g in gpu_mod.query()[0] if g.vendor == inst.gpu.vendor), key=lambda g: g.index)
+        gpus = sorted((g for g in gpu_mod.query()[0] if inst.gpu.takes(g.index)), key=lambda g: g.index)
         if inst.gpu.mode == "fixed":
             gpus = [g for g in gpus if g.index in inst.gpu.gpus]
         elif inst.gpu.max_gpus:

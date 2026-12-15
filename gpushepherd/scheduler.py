@@ -156,21 +156,36 @@ def plan(gpus: list[int], instances: dict[str, Instance], running: dict[str, lis
     wanted = with_requirements(instances, wanted)
 
     # each kind of GPU (NVIDIA, AMD) is planned on its own, for the apps that run on it; apps
-    # without a GPU go with the NVIDIA ones (their kind is nvidia by default)
-    allocations, dropped, on_cpu = {}, [], []
-    for vendor in VENDORS:
-        members = {i for i in wanted if instances[i].gpu.vendor == vendor}
-        if not members:
-            continue
-        pool = sorted(g for g in gpus if gpu_vendor(g) == vendor)
-        a, d, c, error = _allocate(pool, set(pool), instances, members, target, previous, usable or {},
-                                   gpu_mem or {}, first or set())
-        if error:
-            result.error = error
-            return result
-        allocations |= a
-        dropped += d
-        on_cpu += c
+    # without a GPU go with the NVIDIA ones (their kind is nvidia by default). A server on both
+    # kinds ("mixed", fixed GPUs) is planned in each kind's pass as a fixed app on its GPUs of that
+    # kind; if it can't have them in one pass it gets none in either, so the passes run again
+    # without it (its GPUs then go to the others).
+    mixed_out: set[str] = set()
+    while True:
+        allocations, dropped, on_cpu = {}, [], []
+        for vendor in VENDORS:
+            members = {i for i in wanted if instances[i].gpu.vendor == vendor
+                       or (instances[i].gpu.vendor == "mixed" and i not in mixed_out)}
+            if not members:
+                continue
+            view = {i: _as_vendor(inst, vendor) for i, inst in instances.items()}
+            pool = sorted(g for g in gpus if gpu_vendor(g) == vendor)
+            a, d, c, error = _allocate(pool, set(pool), view, members, target, previous, usable or {},
+                                       gpu_mem or {}, first or set())
+            if error:
+                result.error = error
+                return result
+            for i, g in a.items():
+                allocations[i] = sorted(allocations.get(i, []) + g)
+            dropped += d
+            on_cpu += c
+        lost = {i for i in dropped if instances[i].gpu.vendor == "mixed"} - mixed_out
+        if not lost:
+            break
+        mixed_out |= lost
+    for i in mixed_out:
+        allocations.pop(i, None)
+    dropped = sorted(set(dropped) | mixed_out)
 
     result.allocations = allocations
     result.preempted = sorted(i for i in dropped if i in previous)
@@ -182,6 +197,15 @@ def plan(gpus: list[int], instances: dict[str, Instance], running: dict[str, lis
                          if i in previous and (allocations[i] != previous[i]
                                                or (action == "restart" and i == target))]
     return result
+
+
+def _as_vendor(inst: Instance, vendor: str) -> Instance:
+    """How one kind's pass sees an instance: a mixed server as a fixed app on its GPUs of that kind."""
+    if inst.gpu.vendor != "mixed":
+        return inst
+    gpu = inst.gpu.model_copy(update={"vendor": vendor, "primary_gpu": None,
+                                      "gpus": [g for g in inst.gpu.gpus if gpu_vendor(g) == vendor]})
+    return inst.model_copy(update={"gpu": gpu})
 
 
 def with_requirements(instances: dict[str, Instance], ids) -> set[str]:

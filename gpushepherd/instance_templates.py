@@ -99,7 +99,7 @@ class Template:
     own_init: bool = False                     # the image's entrypoint must be PID 1 (its own init, e.g. s6-overlay)
     cpu_ok: bool = False                       # a model server that keeps answering on the CPU (slower)
                                                # while an image app has the only GPU, instead of stopping
-    vendor: str = "nvidia"                     # the kind of GPU it runs on: nvidia or amd (GpuPolicy.vendor)
+    vendor: str = "nvidia"                     # the kind of GPU it runs on: nvidia, amd or mixed (GpuPolicy.vendor)
     kv_cache: str = ""                         # every model's KV cache type, whatever a suggested model's own is
 
 
@@ -154,6 +154,37 @@ TEMPLATES: tuple[Template, ...] = (
         experimental="Not yet tried on real AMD GPUs.",
         needs="AMD GPUs with the amdgpu driver (Vulkan: RX 400/500 series or newer); models larger than their "
               "memory can use system RAM",
+        license="MIT (llama-swap and llama.cpp)", docs="https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md#vulkan"),
+    Template(
+        # llama.cpp's Vulkan build on an NVIDIA GPU and AMD GPUs together: the NVIDIA one (the main
+        # GPU) keeps every layer and the context, and a MoE model's experts go to the AMD ones, where
+        # they run in place (connectors/llamaswap.py, Mixed). Dense models split by layer over all.
+        key="llm-server-mixed", tag="Model Server", badge="MX", title="Llama Swap (NVIDIA + AMD)", group="Model servers",
+        blurb="One Llama Swap on an NVIDIA GPU and AMD GPUs together, so a model can use all their memory.",
+        points=("llama-swap + llama.cpp's Vulkan build, which runs NVIDIA and AMD GPUs in one model",
+                "MoE models keep their attention and context on the NVIDIA GPU and their experts on the "
+                "AMD GPUs, which run them in place: only small results cross between the cards",
+                "Other models are split across every GPU, layer by layer"),
+        default_id="llm-mixed", default_name="Llama Swap (NVIDIA + AMD)",
+        description="llama-swap model server (NVIDIA + AMD, Vulkan)",
+        kind="llama-swap", image=LLAMA_SWAP_VULKAN_IMAGE, container_port=8080, host_port=8080, gpu="all",
+        vendor="mixed", kv_cache="f16", open_path="/ui", models_mount=("", MODELS_IN_CONTAINER, True),
+        models=(ModelSlot(key="chat", label="Chat model", alias="chat", ctx_size=32768, kv_cache="f16",
+                          sampling="--temp 0.7 --top-p 0.95",
+                          hint="For chat apps such as Open WebUI and Hermes Agent. A MoE model makes the "
+                               "most of the AMD GPUs."),
+                ModelSlot(key="coder", label="Coding model", alias="coder", ctx_size=65536, kv_cache="f16",
+                          sampling="--temp 0.3 --top-p 0.95",
+                          hint="For coding agents and editor plugins (Aider, Continue, OpenCode)."),
+                ModelSlot(key="embed", label="Embeddings model", alias="embed", ctx_size=8192, kv_cache="f16",
+                          role="embed",
+                          hint="For chatting with your documents (RAG) in Open WebUI, AnythingLLM and LibreChat. "
+                               "It stays loaded beside the other models, on the CPU.")),
+        after_install="It always has every NVIDIA and AMD GPU it was installed with (the first NVIDIA one "
+                      "is the main GPU), so other apps can't use them while it runs. NVIDIA's Vulkan driver "
+                      "comes in through the NVIDIA Container Toolkit's graphics part.",
+        experimental="Not yet tried on real GPUs. Vulkan reads prompts more slowly than CUDA on the NVIDIA GPU.",
+        needs="An NVIDIA GPU and one or more AMD GPUs (amdgpu driver; RX 400/500 series or newer)",
         license="MIT (llama-swap and llama.cpp)", docs="https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md#vulkan"),
     Template(
         key="ollama", tag="Model Server", badge="OL", title="Ollama", group="Model servers",
@@ -398,6 +429,8 @@ def gpu_choices(gpus: list, t: Template | None = None) -> dict[str, str]:
     "up:N" for each in-between count when there are 3 or more GPUs, and "pin:I" per GPU when there
     are 2 or more. vLLM splits its model across a fixed number of GPUs, so it gets "gpus:N"
     (2, 4 or 8: counts a model's layers split evenly into) instead of "up to" counts."""
+    if t is not None and t.vendor == "mixed":     # every NVIDIA and AMD GPU, always
+        return {"all": "Every NVIDIA and AMD GPU (the first NVIDIA one is the main GPU)"}
     gpus = [g for g in gpus if gpu_vendor(g.index) == (t.vendor if t else "nvidia")]   # the kind it runs on
     pins = {f"pin:{g.index}": f"Always {gpu_label(g.index)} ({g.name}, {g.mem_total / 1024:.0f} GB)" for g in gpus} \
         if len(gpus) > 1 else {}
@@ -552,6 +585,7 @@ class Machine:
     model_sizes: dict[str, float]      # container path of a .gguf file -> size in GB
     ram_gb: float = 0.0                # system RAM (0 = unknown)
     amd_gpu_mem_gb: list[float] = field(default_factory=list)   # the AMD GPUs, for apps that run on them
+    gpu_indices: list[int] = field(default_factory=list)        # every GPU's number, NVIDIA then AMD (mixed servers)
     suggestions: tuple = ()            # suggested models besides the built-in ones (model_library.Suggestion)
     checkpoints: dict[str, list[str]] = field(default_factory=dict)   # ComfyUI instance id -> its checkpoint files
     comfy_workflows: dict[str, dict] = field(default_factory=dict)    # ComfyUI instance id -> the user's own workflows
@@ -610,7 +644,13 @@ def build(t: Template, a: dict, m: Machine) -> tuple[Instance, list[CatalogModel
     port = str(a.get("port", "")).strip()
     if not port.isdigit() or not 1 <= int(port) <= 65535:
         raise ConfigError("Port: enter a number from 1 to 65535")
-    gpu = _gpu_policy(str(a.get("gpu") or t.gpu), t.priority, t.vendor)
+    if t.vendor == "mixed":
+        try:
+            gpu = GpuPolicy(mode="fixed", gpus=m.gpu_indices, priority=t.priority, vendor="mixed")
+        except ValueError as err:
+            raise ConfigError("this server needs an NVIDIA GPU and an AMD GPU on this machine") from err
+    else:
+        gpu = _gpu_policy(str(a.get("gpu") or t.gpu), t.priority, t.vendor)
     if t.cpu_ok and gpu.mode == "elastic":
         # a chat server keeps answering (on the CPU, slower) while an image app has the only GPU
         gpu.cpu_fallback = True
@@ -670,6 +710,8 @@ def build(t: Template, a: dict, m: Machine) -> tuple[Instance, list[CatalogModel
 
 def gpu_mem_gb(t: Template, m: Machine) -> list[float]:
     """The video memory (GB) of each GPU of the kind the app runs on, for fitting and offloading models."""
+    if t.vendor == "mixed":
+        return m.gpu_mem_gb + m.amd_gpu_mem_gb
     return m.amd_gpu_mem_gb if t.vendor == "amd" else m.gpu_mem_gb
 
 

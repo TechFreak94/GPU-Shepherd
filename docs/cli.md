@@ -193,6 +193,7 @@ it ask questions and follow a change as it runs). Options go before the command,
 | `--demo` | Fake GPUs and containers, no Docker needed; data goes to a temporary folder. Log in as `admin` / `demo-password`. The log prints the API token for commands. |
 | `--demo-preset NAME` | The preset the demo starts with. Default `starter`. |
 | `--demo-gpus N` | How many 8 GB GPUs the demo fakes, to try a bigger machine. Default 2. |
+| `--demo-amd-gpus N` | How many 8 GB AMD GPUs the demo fakes besides them (to try the AMD and NVIDIA + AMD model servers). Default 0. |
 | `--reset-password` | Set a new admin password and exit: asks for one (run with `docker exec -it`), or makes one up and prints it. |
 | `--password-stdin` | With `--reset-password`: read the new password from standard input, for scripts. |
 | `--url URL` | Commands: the GPU Shepherd to manage, e.g. `http://server:8090`. Default `http://127.0.0.1:<port>`, or `$SHEPHERD_URL`. |

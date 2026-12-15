@@ -30,6 +30,8 @@ def main() -> None:
                     help="preset the demo starts with (a folder in gpushepherd/presets; default: starter)")
     ap.add_argument("--demo-gpus", type=int, default=2, metavar="N",
                     help="how many 8 GB GPUs the demo fakes (default: 2)")
+    ap.add_argument("--demo-amd-gpus", type=int, default=0, metavar="N",
+                    help="how many 8 GB AMD GPUs the demo fakes besides them (default: 0)")
     ap.add_argument("--reset-password", action="store_true",
                     help="give the admin a new password and exit (the running web UI uses it at once): asks for "
                     "one when run with docker exec -it (empty: make one up), otherwise makes one up and prints it")
@@ -59,6 +61,10 @@ def main() -> None:
         if not 1 <= args.demo_gpus <= 64:
             ap.error("--demo-gpus: give a number from 1 to 64")
         os.environ.setdefault("SHEPHERD_FAKE_GPUS", f"{args.demo_gpus}x8192:NVIDIA GeForce RTX 3070")
+        if not 0 <= args.demo_amd_gpus <= 16:
+            ap.error("--demo-amd-gpus: give a number from 0 to 16")
+        if args.demo_amd_gpus:
+            os.environ.setdefault("SHEPHERD_FAKE_AMD_GPUS", f"{args.demo_amd_gpus}x8192:AMD Radeon RX 580")
         os.environ.setdefault("SHEPHERD_ADMIN_PASSWORD", "demo-password")
         data_dir = tempfile.mkdtemp(prefix="gpushepherd-demo-")
         preset = PRESETS / args.demo_preset

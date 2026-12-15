@@ -15,7 +15,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import budget, drain, gpu as gpu_mod, host, instance_templates as tpl, placement
+from . import budget, drain, gguf, gpu as gpu_mod, host, instance_templates as tpl, placement
 from .backend import Backend, ContainerSpec, ContainerState
 from .config import Catalog, ConfigError, Instance, Store, gpu_vendor
 from .connectors import llamaswap
@@ -75,12 +75,17 @@ class Engine:
                                                      "gpu": skip})
         if not data["devices"]:                    # added later: no restart for apps that pass none
             del data["devices"]
+        if data["gpu"].get("primary_gpu") is None:  # added later (mixed servers): no restart when unset
+            data["gpu"].pop("primary_gpu", None)
         if tpl.own_init(inst):                     # added later: recreate those once, without Docker's init
             data["_own_init"] = True
         if inst._file_name is not None:            # renamed only on screen (see config._named)
             data["name"] = inst._file_name
         if inst.kind == "llama-swap":
             data["_catalog"] = self.store.catalog(inst.id).model_dump(mode="json")
+            for m in data["_catalog"]["models"]:   # added later: no restart for the default
+                if m.get("spread_experts") is True:
+                    del m["spread_experts"]
         return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:12]
 
     # ------------------------------------------------------------------ planning
@@ -117,7 +122,7 @@ class Engine:
             if inst.kind != "llama-swap" or inst.gpu.mode != "elastic":
                 continue
             mem = [int(g.mem_total * 2**20) for g in sorted(snap.gpus, key=lambda g: g.index)
-                   if g.vendor == inst.gpu.vendor]
+                   if inst.gpu.takes(g.index)]
             try:
                 cat = self.store.catalog(iid)
             except ConfigError:
@@ -129,6 +134,8 @@ class Engine:
 
     def placement(self, inst: Instance, cat: Catalog, gpus: list[int]) -> dict[str, list[int]]:
         """Model id -> positions of the server's GPUs it runs on (placement.place)."""
+        if inst.gpu.vendor == "mixed":      # every model on every GPU, laid out by llamaswap.Mixed
+            return {}
         mem_of = {g.index: int(g.mem_total * 2**20) for g in gpu_mod.query()[0]}
         mem = [mem_of.get(g, 0) for g in gpus]
         if not all(mem):
@@ -159,7 +166,7 @@ class Engine:
             if st and st.running:
                 if not snap.allocations.get(iid):
                     out[iid] = (f"No GPU was free ({joined(holders)} {'has' if len(holders) == 1 else 'have'} "
-                                f"{'it' if len([g for g in gpu_ids if gpu_vendor(g) == inst.gpu.vendor]) == 1 else 'them'}), "
+                                f"{'it' if len([g for g in gpu_ids if inst.gpu.takes(g)]) == 1 else 'them'}), "
                                 "so it runs on the CPU, slower. "
                                 "It moves back onto a GPU when one is free; Restart takes one now."
                                 if holders else "It runs on the CPU: this machine has no GPU it can use.")
@@ -174,7 +181,7 @@ class Engine:
             cpu = [names[i] for i in p.on_cpu if i != iid and i in p.to_restart]
             parts = ([f"stops {joined(stops)}"] if stops else []) + ([f"moves {joined(cpu)} to the CPU"] if cpu else [])
             if parts:
-                kind = [g for g in gpu_ids if gpu_vendor(g) == inst.gpu.vendor]
+                kind = [g for g in gpu_ids if inst.gpu.takes(g)]
                 taken = "The GPU is" if len(kind) == 1 else "The GPUs are"
                 out[iid] = f"{taken} in use. Starting it {' and '.join(parts)} (you are asked first)."
             elif iid in p.on_cpu:
@@ -268,6 +275,11 @@ class Engine:
             if nodes is None:
                 raise RuntimeError(f"can't find the render node (/dev/dri/renderD...) of {gpu_text(amd)}")
             devices += [n for n in nodes if n not in devices]
+        mixed = None
+        if inst.gpu.vendor == "mixed" and inst.kind == "llama-swap" and gpus:
+            # NVIDIA's Vulkan driver comes into the container with the driver's graphics part
+            env.setdefault("NVIDIA_DRIVER_CAPABILITIES", "compute,utility,graphics")
+            mixed = self.mixed_layout(inst, gpus)
         if gpus and not amd:
             env.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
             # On WSL2 every GPU reaches Linux through one device (/dev/dxg), so Docker can't hide
@@ -283,12 +295,19 @@ class Engine:
         if inst.kind == "llama-swap":
             catalog = self._ensure_llama_server(inst, self.store.catalog(inst.id), log)
             threads = catalog.threads or gpu_mod.physical_cores()
+            if mixed is not None:
+                mixed.moe_layers = self.moe_layers(inst, catalog)
             text = llamaswap.render(catalog, len(gpus), threads, self.placement(inst, catalog, gpus), names,
-                                    "GGML_VK_VISIBLE_DEVICES" if amd else "CUDA_VISIBLE_DEVICES")
+                                    "GGML_VK_VISIBLE_DEVICES" if amd else "CUDA_VISIBLE_DEVICES", mixed)
             out = self.store.generated_dir(inst.id) / "llama-swap.yaml"
             out.write_text(text, encoding="utf-8")
             host_file = str(self.host_data_dir / "generated" / inst.id / "llama-swap.yaml")
             volumes += [(host_file, path, True) for path in llamaswap.CONFIG_PATHS]
+            if mixed is not None:
+                (self.store.generated_dir(inst.id) / "vk-order.sh").write_text(llamaswap.ORDER_SCRIPT_TEXT,
+                                                                               encoding="utf-8")
+                volumes.append((str(self.host_data_dir / "generated" / inst.id / "vk-order.sh"),
+                                llamaswap.ORDER_SCRIPT, True))
             env[llamaswap.API_KEY_ENV] = catalog.api_key
         return ContainerSpec(
             name=self.container_name(inst.id), image=inst.image, instance_id=inst.id,
@@ -297,6 +316,24 @@ class Engine:
             volumes=volumes, gpus=list(gpus), config_hash=self.config_hash(inst),
             shm_size=inst.shm_size, user=inst.user, mem_limit=inst.memory_limit, devices=devices,
             init=not tpl.own_init(inst))
+
+    def mixed_layout(self, inst: Instance, gpus: list[int]) -> llamaswap.Mixed:
+        """The main GPU's name and the other GPUs' memory, for a server on NVIDIA and AMD GPUs."""
+        by_index = {g.index: g for g in gpu_mod.query()[0]}
+        main = inst.gpu.primary if inst.gpu.primary in gpus else min(
+            (g for g in gpus if gpu_vendor(g) == "nvidia"), default=gpus[0])
+        others = sorted((int(by_index[g].mem_total) for g in gpus if g != main and g in by_index), reverse=True)
+        return llamaswap.Mixed(main=by_index[main].name if main in by_index else "NVIDIA", others_mib=others)
+
+    def moe_layers(self, inst: Instance, cat: Catalog) -> dict[str, int]:
+        """Model id -> layer count, for the mixture-of-experts models whose files can be read."""
+        out = {}
+        for m in cat.models:
+            p = budget.host_path(inst, m.file)
+            n = gguf.moe_layers(str(p)) if p else 0
+            if n:
+                out[m.id] = n
+        return out
 
     def _ensure_llama_server(self, inst: Instance, catalog: Catalog, log) -> Catalog:
         if catalog.llama_server:
