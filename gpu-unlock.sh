@@ -135,9 +135,16 @@ fi
 #   status.json  written here after every action and at boot (see write_status)
 #   request      written by the dashboard: line 1 check/install/set/uninstall, line 2 the cards
 #   log.txt      the output of the last action the dashboard asked for
+#
+# compose.yaml's data folder (KEY: value or - KEY=value, with or without quotes or a trailing
+# comment), read the same way as in update.sh. Empty when not found.
+compose_data_dir() {
+    sed -n -E "s/^[[:space:]]*(-[[:space:]]*)?[\"']?SHEPHERD_DATA_DIR[[:space:]]*[:=][[:space:]]*//p" "$1" | head -n 1 |
+        sed -E "s/[[:space:]]+#.*\$//; s/[[:space:]]+\$//; s/^[\"']//; s/[\"']\$//"
+}
 DATA_DIR=""
 if [ -f "$HERE/compose.yaml" ]; then
-    DATA_DIR=$(sed -n 's/^ *SHEPHERD_DATA_DIR: *//p' "$HERE/compose.yaml" | head -n 1)
+    DATA_DIR=$(compose_data_dir "$HERE/compose.yaml")
 fi
 DATA_DIR=${DATA_DIR:-/opt/gpu-shepherd}
 SHARED="$DATA_DIR/gpu-unlock"
@@ -206,6 +213,14 @@ configured_targets() {   # what the next boot unlocks
 installed() { modinfo gpu_unlock >/dev/null 2>&1; }
 installed_version() { modinfo -F version gpu_unlock 2>/dev/null || true; }
 secure_boot() { have mokutil && mokutil --sb-state 2>/dev/null | grep -qi 'SecureBoot enabled'; }
+# The community driver (nvdriver.sh) runs now, is set for the next boot, or is still being tried. gpu-unlock
+# works through NVIDIA's own kernel module, so the two don't go together.
+nvdriver_on() {
+    [ -d "$T/sys/module/nvidia_rs" ] && return 0
+    grep -qs 'gpu_shepherd\.nvdriver=1' "$T/proc/cmdline" "$T/etc/default/grub.d/99-gpu-shepherd-nvdriver.cfg" && return 0
+    case "$(head -n 1 "$T/var/lib/gpu-shepherd-nvdriver/state" 2>/dev/null)" in armed|trying|on) return 0 ;; esac
+    have grubby && grubby --info=DEFAULT 2>/dev/null | grep -q 'gpu_shepherd\.nvdriver=1'
+}
 
 # Why the dashboard can't install it here (nothing when it can).
 blocker() {
@@ -215,6 +230,8 @@ blocker() {
         echo "Only GRUB (Debian, Ubuntu) and grubby (Fedora, RHEL) boot setups can be changed from here. Follow gpu-unlock's README to set it up by hand."
     elif secure_boot; then
         echo "Secure Boot is on: gpu-unlock's module would have to be signed with a key you enroll at the machine's screen. Follow gpu-unlock's README to do it by hand, or turn Secure Boot off."
+    elif nvdriver_on; then
+        echo "The community NVIDIA driver (nvdriver) is in use or set for the next boot. Tensor unlock works only with NVIDIA's own driver: go back to it (Back to NVIDIA's driver) and reboot first."
     elif grep -q 'gpu_unlock\.targets' "$GRUB_DEFAULT_FILE" 2>/dev/null; then
         echo "/etc/default/grub already sets gpu_unlock.targets by hand. Remove it there (and run update-grub) to let GPU Shepherd manage it."
     fi
@@ -286,6 +303,8 @@ fail() {
 write_cmdline() {   # write_cmdline CARDS (empty: remove it)
     case "$(bootloader)" in
         grub)
+            local prev=""
+            [ ! -f "$GRUB_DROPIN" ] || prev=$(cat "$GRUB_DROPIN")
             if [ -n "$1" ]; then
                 mkdir -p "$(dirname "$GRUB_DROPIN")"
                 cat >"$GRUB_DROPIN" <<EOF
@@ -297,7 +316,15 @@ EOF
                 rm -f "$GRUB_DROPIN"
             fi
             info "Updating the boot menu"
-            update-grub >/dev/null 2>&1 || fail "update-grub failed: run it yourself to see why"
+            if ! update-grub >/dev/null 2>&1; then
+                # Turning it on failed: put the drop-in back as it was. Left in place, the next
+                # update-grub (a kernel update is enough) would turn the unlock on with the safety
+                # state still off, so no boot check. Turning it off keeps the drop-in removed.
+                if [ -n "$1" ]; then
+                    if [ -n "$prev" ]; then printf '%s\n' "$prev" >"$GRUB_DROPIN"; else rm -f "$GRUB_DROPIN"; fi
+                fi
+                fail "update-grub failed: run it yourself to see why"
+            fi
             ;;
         grubby)
             grubby --update-kernel=ALL --remove-args=gpu_unlock.targets >/dev/null 2>&1 || true

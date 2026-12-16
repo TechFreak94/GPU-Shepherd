@@ -35,8 +35,35 @@ installer offers it, or run `sudo ./update.sh --enable-dashboard-updates` once).
 in a container and can't update itself from inside it. Without the service, the dashboard still
 shows your version and the changelog, and tells you which command to run. From a terminal,
 `sudo ./update.sh` shows the same version and changes, and `--check` only looks. The same service setup
-also installs the one for the experimental [tensor unlock](advanced.md#tensor-unlock), and each update
-brings in its latest version.
+also installs the ones for the experimental [tensor unlock](advanced.md#tensor-unlock) and
+[community NVIDIA driver](advanced.md#community-nvidia-driver), and each update brings in their latest versions.
+
+## System updates and the NVIDIA driver
+
+The server's own packages need updates too, and one of them is risky for a GPU machine: when an update
+replaces the NVIDIA libraries while the old kernel module is still loaded, driver and libraries no longer
+match and every GPU app fails to start until the server restarts. So:
+
+- **Automatic updates leave the driver alone.** On Debian and Ubuntu, `update.sh` tells
+  unattended-upgrades to skip the NVIDIA driver (and, where Ubuntu's ready-built driver modules are used,
+  kernels, which bring a new module with them). It writes `/etc/apt/apt.conf.d/51gpu-shepherd-nvidia`
+  once (every update.sh run checks), and only on a machine whose NVIDIA driver came from apt. Undo it with
+  `sudo ./update.sh --driver-auto-updates allow`, or hold again with `--driver-auto-updates hold`. Other
+  automatic security updates carry on.
+- **The dashboard says when a restart is needed**, when the installed libraries are newer than the loaded
+  module, and when held driver updates are waiting. Install them when a restart suits you (`sudo apt upgrade`,
+  then restart). The same state is in `GET /api/v1/state` (`nvidia_driver`) and `gpu-shepherd status`. A container
+  that fails to start because of the mismatch says so.
+- **System updates** (Settings > Updates) lists the operating system's waiting updates (security fixes,
+  Docker, the NVIDIA driver...), refreshes the list from the mirrors, and installs them with one button while
+  showing the progress and log. *Install updates* keeps the held driver and kernel updates where they are;
+  *Install everything* includes them, and the dashboard then offers **Restart** because the server needs one. The
+  host's own service does the work (the container never gets root), so it needs
+  [dashboard updates](cli.md#updating-from-the-dashboard). Only apt is supported for now; on other
+  distributions the card shows the command to run. Also `gpu-shepherd system-updates` and
+  [`/api/v1/os-updates`](api.md#updates). The list is refreshed from apt's cache by every `update.sh` run, the daily check too.
+
+![System updates, with the NVIDIA driver held back](screenshots/system-updates.png)
 
 ## Private repository
 

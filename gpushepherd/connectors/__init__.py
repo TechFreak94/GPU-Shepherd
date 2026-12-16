@@ -1,4 +1,5 @@
-"""Connectors for model servers that GPU Shepherd can manage beyond start/stop."""
+"""Connectors for apps GPU Shepherd manages beyond start/stop: llama-swap (llamaswap.py), Open
+WebUI's settings (openwebui.py) and ComfyUI as Open WebUI's picture engine (comfyui.py)."""
 from __future__ import annotations
 
 import os

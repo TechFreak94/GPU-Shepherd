@@ -75,3 +75,28 @@ def test_starter_open_webui_makes_pictures_as_the_app_center_sets_it_up():
                          .read_text())["env"]
     want = comfyui.openwebui_env("http://comfyui:8188", "sd_xl_base_1.0.safetensors")
     assert {k: env.get(k) for k in want} == want
+
+
+VARIANTS = [(n, v) for n in NAMES for v in ("gpu-amd", "gpu-mixed", "gpu-rocm") if (PRESETS / n / v).is_dir()]
+
+
+@pytest.mark.parametrize("name,variant", VARIANTS)
+def test_preset_gpu_variants_load(name, variant, tmp_path):
+    """A preset's gpu-amd/ and gpu-mixed/ files, in place of its own, still make a working setup."""
+    preset = PRESETS / name
+    for part in ("instances", "catalogs"):
+        if (preset / part).is_dir():
+            shutil.copytree(preset / part, tmp_path / part)
+        if (preset / variant / part).is_dir():
+            shutil.copytree(preset / variant / part, tmp_path / part, dirs_exist_ok=True)
+    store = Store(tmp_path)
+    instances, problems = store.instances()
+    assert not problems and instances
+    servers = [i for i in instances.values() if i.kind == "llama-swap"]
+    assert servers and all(store.catalog(i.id).models for i in servers)
+    want, image = {"gpu-amd": ("amd", ":vulkan"), "gpu-mixed": ("mixed", ":vulkan"),
+                   "gpu-rocm": ("amd", ":rocm")}[variant]
+    assert all(i.gpu.vendor == want and i.image.endswith(image) for i in servers)
+    # nothing but the model server changes kind, and the ids other instances point at stay
+    base = {f.name for f in (preset / "instances").glob("*.yaml")}
+    assert {f.name for f in (preset / variant / "instances").glob("*.yaml")} <= base

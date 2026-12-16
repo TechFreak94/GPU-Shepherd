@@ -198,6 +198,13 @@ def cmd_status(args, c: Client) -> int:
         print(f"CPU {h['cpu_pct']}% of {h['cpu_threads']} threads · RAM {gb(h['mem_used'])} of {gb(h['mem_total'])}")
         if s.get("gpu_error"):
             print(f"GPUs: {s['gpu_error']}")
+        drv = s.get("nvidia_driver") or {}
+        if drv.get("restart_needed"):
+            print(f"NVIDIA driver updated to {drv['installed']} but {drv['loaded']} is still loaded: "
+                  "restart the machine before GPU apps can start")
+        elif drv.get("updates_waiting"):
+            print(f"NVIDIA driver updates waiting ({len(drv['updates_waiting'])} packages): "
+                  "install them when a restart suits you (sudo apt upgrade, then restart)")
         for g in s["gpus"]:
             print(f"GPU {g['index']}  {g['name']}  {g['mem_used'] / 1024:.1f}/{g['mem_total'] / 1024:.1f} GB  "
                   f"{g['util']:.0f}%  {', '.join(g['users']) or 'free'}")
@@ -489,7 +496,7 @@ def cmd_models(args, c: Client) -> int:
                 offload.pop(int(n), None)
                 continue
             rule = offload.setdefault(int(n), {"min_gpus": int(n), "gpu_layers": None, "cpu_moe": 0})
-            rule[field[0]] = (int(value) if value.strip() else (None if field[0] == "gpu_layers" else 0))
+            rule[field[0]] = (typed(value.strip(), 0) if value.strip() else (None if field[0] == "gpu_layers" else 0))
         m = apply_pairs(m, changes) | {"offload": sorted(offload.values(), key=lambda r: r["min_gpus"])}
         out(args, c.call("PUT", f"{base}/models/{args.model}", m))
     elif a == "delete":
@@ -735,6 +742,43 @@ def cmd_power(args, c: Client) -> int:
     return 0
 
 
+def cmd_system_updates(args, c: Client) -> int:
+    a = args.action or "status"
+    if a != "status":
+        if a.startswith("install"):
+            question = ("Install the server's system updates (not the held NVIDIA driver)?" if a == "install" else
+                        "Install every system update, the NVIDIA driver too? No GPU app can start again until the server restarts.")
+            if not (args.yes or ask(question)):
+                print("Nothing changed. Add -y to go ahead without asking.")
+                return 1
+        out(args, c.post(f"/api/v1/os-updates/{a}"))
+        if args.json or a == "refresh":
+            return 0
+        print("Waiting for the server (Ctrl+C stops waiting; it carries on)…")
+        for _ in range(900):
+            time.sleep(2)
+            if not c.get("/api/v1/os-updates")["busy"]:
+                break
+    r = c.get("/api/v1/os-updates")
+
+    def show(r):
+        if not r["service"]:
+            print(f"System updates from here need dashboard updates: {r['command']} --enable-dashboard-updates")
+            return
+        if r["manager"] and not r["supported"]:
+            print(f"System updates from here only work with apt so far ({r['manager']} here).")
+            return
+        print(f"System updates: {r['waiting']} waiting, {r['installable']} ready to install"
+              + (f", {r['security']} security" if r["security"] else "")
+              + (f"; held (NVIDIA driver): {', '.join(r['held'])}" if r["held"] else ""))
+        if r["message"]:
+            print(r["message"])
+        if r["restart_needed"]:
+            print("Restart needed to finish: gpu-shepherd power reboot")
+    out(args, r, show)
+    return 0
+
+
 def cmd_tailscale(args, c: Client) -> int:
     a = args.action or "status"
     if a != "status":
@@ -840,6 +884,11 @@ def cmd_token(args, c: Client | None) -> int:
     from . import auth
     from .config import Store
     store = Store(args.data_dir)
+    if args.agent:
+        print(auth.new_agent_token(store))
+        print("An AI agent's token: it works only for the MCP server at /api/v1/mcp. It can't be shown again; "
+              "an earlier agent token no longer works.", file=sys.stderr)
+        return 0
     token = auth.new_api_token(store) if args.new else auth.api_token(store)
     print(token)
     if args.new:
@@ -851,7 +900,7 @@ COMMANDS = {"status": cmd_status, "list": cmd_list, "show": cmd_show, "start": c
             "restart": cmd_change, "logs": cmd_logs, "logins": cmd_logins, "apply": cmd_apply, "set": cmd_set, "delete": cmd_delete,
             "apps": cmd_apps, "app-updates": cmd_app_updates, "app-versions": cmd_app_versions, "models": cmd_models, "jobs": cmd_jobs,
             "settings": cmd_settings, "storage": cmd_storage, "trash": cmd_trash, "pictures": cmd_pictures,
-            "priority": cmd_priority, "password": cmd_password, "update": cmd_update, "power": cmd_power, "tailscale": cmd_tailscale, "changelog": cmd_changelog, "token": cmd_token}
+            "priority": cmd_priority, "password": cmd_password, "update": cmd_update, "power": cmd_power, "tailscale": cmd_tailscale, "system-updates": cmd_system_updates, "changelog": cmd_changelog, "token": cmd_token}
 
 
 def add_commands(sub) -> None:
@@ -1001,10 +1050,15 @@ def add_commands(sub) -> None:
     p = sub.add_parser("tailscale", help="status; install, up, down, https-on, https-off, logout, refresh (reach it from your other devices)")
     p.add_argument("action", nargs="?", choices=("status", "refresh", "install", "up", "down", "https-on", "https-off", "logout"))
     p.add_argument("-y", "--yes", action="store_true", help="don't ask first")
+    p = sub.add_parser("system-updates", help="status; check, install (not the held NVIDIA driver), install-all, refresh (the server's OS packages)")
+    p.add_argument("action", nargs="?", choices=("status", "refresh", "check", "install", "install-all"))
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask first")
     p = sub.add_parser("changelog", help="what changed in each version")
     p.add_argument("--limit", type=int, default=5, help="how many versions (default 5)")
     p = sub.add_parser("token", help="print the API token (on the server; reads the data folder)")
     p.add_argument("--new", action="store_true", help="make a new one; the old one stops working")
+    p.add_argument("--agent", action="store_true",
+                   help="make a token for an AI agent instead: it works only for the MCP server (/api/v1/mcp)")
 
 
 def run(args) -> int:

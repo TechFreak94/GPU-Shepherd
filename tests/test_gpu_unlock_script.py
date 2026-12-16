@@ -218,3 +218,19 @@ def test_service_reloads_systemd_only_when_units_change(m):
     calls.write_text("")
     m.run("--install-service")                                       # what each update does
     assert "daemon-reload" not in calls.read_text()
+
+
+def test_refuses_while_the_community_driver_is_in_use(m):
+    for setup in ("sys/module/nvidia_rs", "state"):
+        if setup == "state":
+            st = m.root / "var/lib/gpu-shepherd-nvdriver/state"
+            st.parent.mkdir(parents=True, exist_ok=True)
+            st.write_text("armed\n\n\n")
+        else:
+            (m.root / setup).mkdir(parents=True)
+        r = m.run("--set", CARDS[0], check=False)
+        assert r.returncode == 1 and "community NVIDIA driver" in m.status()["message"] and not m.configured()
+        assert "community NVIDIA driver" in m.status()["blocker"]
+        if setup != "state":
+            (m.root / setup).rmdir()
+    m.run("--set", "none")                         # turning it off always works

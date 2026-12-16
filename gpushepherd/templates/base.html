@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"historyCacheSize":0}'>
 <title>{% block title %}GPU Shepherd{% endblock %}</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/static/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
 <script src="/static/htmx.min.js?v={{ asset_version }}" defer></script>
 <script src="/static/app.js?v={{ asset_version }}" defer></script>
@@ -13,7 +14,7 @@
 <body>
 <header class="top">
   <div class="wrap bar">
-    <a class="brand" href="/">GPU Shepherd</a>
+    <a class="brand" href="/"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" class="logo-tile"/><g transform="translate(9 6) scale(.72) matrix(-1 0 0 1 64 0)" class="logo-mark" fill="none" stroke-linecap="round"><path d="M2 38h4M2 44h4M2 50h4M14 58v4M20 58v4M26 58v4" stroke-width="3"/><rect x="7.5" y="31.5" width="25" height="25" rx="4" stroke-width="5"/><rect x="14" y="38" width="12" height="12" rx="2" class="logo-die"/><path d="M46 60V20a10 10 0 0 0-20 0v4" stroke-width="6"/></g></svg>GPU Shepherd</a>
     {% if user %}<button class="link version" hx-get="/ui/update" hx-target="#modal-body" title="Version, check for updates, what's new">v{{ version }} <span class="alpha">Alpha</span></button>{% endif %}
     {% if demo %}<span class="tag warn">demo mode - nothing real is started</span>{% endif %}
     <nav>

@@ -187,3 +187,25 @@ def test_api(tmp_path, monkeypatch):
     assert r.status_code == 202 and pending(tmp_path) == f"set\n{A},{B}\n"
     assert client.post("/api/v1/gpu-unlock/set", json={"cards": "all"}).status_code == 400
     assert client.post("/api/v1/gpu-unlock/reboot").status_code == 400
+
+
+def test_community_driver_blocks_it(ui):
+    client, root = ui
+    from gpushepherd import nvdriver
+    d = nvdriver.folder(root)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "status.json").write_text(json.dumps({"checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                               "installed": True, "service": True, "configured": True, "state": "armed"}))
+    write_status(root, installed=False)
+    html = client.get("/ui/unlock/card").text
+    assert "community NVIDIA driver (nvdriver) is in use" in html
+    r = client.post("/ui/unlock/install")
+    assert r.status_code == 204 and "community NVIDIA driver" in r.headers["HX-Trigger"]
+    write_status(root, configured=A, state="armed")
+    html = client.get("/ui/unlock/card").text
+    assert "Save for the next boot" not in html and "Turn off for every card" in html
+    r = client.post("/ui/unlock/set", data={"cards": [A, B]})
+    assert r.status_code == 204 and "community NVIDIA driver" in r.headers["HX-Trigger"]
+    r = client.post("/ui/unlock/set")                                         # turning it off still works
+    assert r.status_code == 200 and gpu_unlock.folder(root).joinpath("request").read_text() == "set\nnone\n"
+    assert client.get("/api/v1/gpu-unlock").status_code in (200, 401)

@@ -105,7 +105,7 @@ def test_every_tool_reaches_a_real_endpoint(stack):
         assert any(r.matches(scope)[0] == Match.FULL for r in app.router.routes), (tool.name, method, path)
         assert tool.read_only == (method == "GET"), tool.name
         assert method != "DELETE", tool.name
-        for kept_out in ("password", "token", "power", "tailscale", "gpu-unlock", "trash", "storage/", "moves",
+        for kept_out in ("password", "token", "power", "tailscale", "gpu-unlock", "nvdriver", "trash", "storage/", "moves",
                          "credentials", "branch", "settings"):
             assert kept_out not in path, (tool.name, path)
 
@@ -113,7 +113,8 @@ def test_every_tool_reaches_a_real_endpoint(stack):
 def test_ids_stay_in_their_place():
     with pytest.raises(ValueError):
         mcp.seg("..")
-    assert mcp.seg("../settings/password") == "..%2Fsettings%2Fpassword"
+    with pytest.raises(ValueError):
+        mcp.seg("../settings/password")
 
 
 def test_look_then_start_with_confirm(stack):
@@ -124,14 +125,14 @@ def test_look_then_start_with_confirm(stack):
     assert {i["id"] for i in insts} >= {"llm", "comfyui"}
 
     started, err = call(client, "start_instance", id="llm")
-    assert not err and started["job"]["title"] == "Starting Llama Swap"
+    assert not err and started["job"]["title"] == "Starting CUDA-Swap"
     wait(app)
     job, _ = call(client, "get_job", job_id=started["job"]["id"])
     assert job["status"] == "done" and job["log"]
 
     # it would restart Llama Swap: nothing happens until the user agrees
     plan, err = call(client, "start_instance", id="comfyui")
-    assert not err and plan["needs_confirm"] and any("Restart Llama Swap" in x for x in plan["plan"])
+    assert not err and plan["needs_confirm"] and any("Restart CUDA-Swap" in x for x in plan["plan"])
     assert app.state.jobs.current is None
     done, err = call(client, "start_instance", id="comfyui", confirm=True)
     assert not err and "job" in done
@@ -180,3 +181,12 @@ def test_priority_order_can_be_read_and_set(stack):
     assert [r["id"] for r in out["order"]] == flipped
     assert len({r["priority"] for r in out["order"]}) == len(ids)          # never a tie
     assert call(client, "set_priority_order", order=["nope"])[1]
+
+
+def test_install_cant_pick_folders_and_answers_hide_secrets(stack):
+    app, client = stack
+    answer, error = call(client, "install_app", key="comfyui", answers={"models_dir": "/"})
+    assert error and "dashboard" in json.dumps(answer)
+    shown = mcp.hide_secrets({"env": {"HF_TOKEN": "hf_x", "WEBUI_SECRET_KEY": "k", "PORT": "8080", "API_KEY": ""}})
+    assert shown["env"]["PORT"] == "8080" and shown["env"]["API_KEY"] == ""
+    assert "hf_x" not in json.dumps(shown) and "\"k\"" not in json.dumps(shown)

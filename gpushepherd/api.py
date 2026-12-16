@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__, auth, changelog, host as host_mod, instance_templates as tpl, updates
-from .config import AutoAlias, CatalogModel, ConfigError, Instance
+from .config import AutoAlias, CatalogModel, ConfigError, Instance, Settings
 from .connectors import llamaswap
 from .jobs import Job
 from .service import Problem, Shepherd, message
@@ -80,11 +80,15 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
                 notes = engine.gpu_notes(snap) if inst.gpu.mode != "none" else {}
             except Exception:  # noqa: BLE001 - only a hint
                 notes = {}
+        try:                             # a model server's broken model list must not fail the whole list
+            changed = bool(running and st.config_hash and not engine.config_matches(inst, st.config_hash))
+        except ConfigError:
+            changed = False
         return inst.model_dump(mode="json") | {"state": {
             "running": running, "status": st.status if st else "not created",
             "status_text": st.status_text if st else "", "gpus": snap.allocations.get(inst.id, []),
             "container": engine.container_name(inst.id),
-            "restart_needed": bool(running and st.config_hash and not engine.config_matches(inst, st.config_hash)),
+            "restart_needed": changed,
             "gpu_note": notes.get(inst.id, "")}}
 
     # ------------------------------------------------------------------ state
@@ -98,6 +102,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
             "update_available": updates.status(store.root).behind,
             "gpus": [g.__dict__ | {"users": snap.gpu_users(g.index)} for g in snap.gpus],
             "gpu_error": snap.gpu_error,
+            "nvidia_driver": updates.driver_status(store.root).as_dict(),
             "instances": {i: {"name": inst.name, "running": bool(snap.states.get(i) and snap.states[i].running),
                               "gpus": snap.allocations.get(i, []), "policy": inst.gpu.model_dump()}
                           for i, inst in snap.instances.items()},
@@ -244,7 +249,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         out["choices"] = {
             "gpu": tpl.gpu_choices(gpus, t),
             "offload": tpl.OFFLOAD_CHOICES if tpl.slots(t) else {},
-            "server": ({tpl.NEW_SERVER: "Install a Llama Swap server with it"} | {k: v["name"] for k, v in m.servers.items()})
+            "server": ({tpl.NEW_SERVER: "Install a CUDA-Swap server with it"} | {k: v["name"] for k, v in m.servers.items()})
             if t.connects else {},
             "comfyui": {i.id: i.name for i in m.instances.values() if i.kind == "container" and i.gpu.mode != "none"}
             if t.connects in ("openwebui", "sillytavern") else {},
@@ -277,7 +282,8 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     @handle
     def get_models(request: Request, iid: str):
         inst, cat = svc.server(iid)
-        loaded, err = svc.loaded(iid, cat)
+        states = svc.backend.states()       # one Docker listing for the three that need it
+        loaded, err = svc.loaded(iid, cat, states)
         files, notes = llamaswap.local_model_files(inst)
         return {"models": [m.model_dump(mode="json") for m in cat.models],
                 "auto_aliases": [a.model_dump(mode="json") for a in cat.auto_aliases],
@@ -285,10 +291,10 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
                              "health_timeout": cat.health_timeout, "fit_gpus": cat.fit_gpus,
                              "auto_tune": cat.auto_tune,
                              "api_key": cat.api_key},
-                "placement": svc.placement(iid, cat),
+                "placement": svc.placement(iid, cat, states),
                 "loaded": loaded, "loading": sorted(svc.loading.get(iid, set())), "error": err,
                 "files": files, "file_notes": notes, "missing": svc.missing_files(iid),
-                "start_failures": svc.start_failures(iid)}
+                "start_failures": svc.start_failures(iid, states)}
 
     @r.put("/api/v1/instances/{iid}/models/{mid}")
     @handle
@@ -451,20 +457,23 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         unknown = set(data) - {"bind_address", "network", "trash_days", "image_check_hours", "hf_suggestions"}
         if unknown:
             raise Problem(f"unknown or read-only setting(s): {', '.join(sorted(unknown))}")
+        # every field is checked before any is saved, so a bad one changes nothing
+        if "trash_days" in data and not str(data["trash_days"]).isdigit():
+            raise Problem("trash_days must be a whole number of days (0 = keep until emptied)")
+        if "image_check_hours" in data and not str(data["image_check_hours"]).isdigit():
+            raise Problem("image_check_hours must be a whole number of hours (0 = only when asked)")
+        if "hf_suggestions" in data and not isinstance(data["hf_suggestions"], bool):
+            raise Problem("hf_suggestions must be true or false")
+        numbers = {k: int(str(data[k])) for k in ("trash_days", "image_check_hours") if k in data}
+        Settings.model_validate(store.settings().model_dump() | numbers)      # in range
+        if {"bind_address", "network"} & set(data):
+            svc.check_containers(data.get("bind_address"), data.get("network"))
         msgs = []
         if "trash_days" in data:
-            days = str(data["trash_days"])
-            if not days.isdigit():
-                raise Problem("trash_days must be a whole number of days (0 = keep until emptied)")
-            msgs.append(svc.set_trash_days(int(days)))
+            msgs.append(svc.set_trash_days(numbers["trash_days"]))
         if "image_check_hours" in data:
-            hours = str(data["image_check_hours"])
-            if not hours.isdigit():
-                raise Problem("image_check_hours must be a whole number of hours (0 = only when asked)")
-            msgs.append(svc.set_image_check_hours(int(hours)))
+            msgs.append(svc.set_image_check_hours(numbers["image_check_hours"]))
         if "hf_suggestions" in data:
-            if not isinstance(data["hf_suggestions"], bool):
-                raise Problem("hf_suggestions must be true or false")
             msgs.append(svc.set_hf_suggestions(data["hf_suggestions"]))
         if {"bind_address", "network"} & set(data):
             msgs.append(svc.set_containers(data.get("bind_address"), data.get("network")))
@@ -578,7 +587,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     @r.get("/api/v1/trash")
     @handle
     def get_trash(request: Request):
-        return svc.storage()["trash"]
+        return [asdict(e) | {"age_days": e.age_days} for e in svc.trash_entries()]
 
     @r.post("/api/v1/trash/{eid}/restore")
     @handle
@@ -605,6 +614,16 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     def new_token():
         return {"message": "New API token made. The old one no longer works.", "token": auth.new_api_token(store)}
 
+    @r.post("/api/v1/agent-token")
+    def new_agent_token():
+        """A token for an AI agent that works only for the MCP server (shown once; only its hash is kept)."""
+        return {"message": "New agent token made; it works only at /api/v1/mcp. An earlier one no longer works.",
+                "token": auth.new_agent_token(store)}
+
+    @r.delete("/api/v1/agent-token")
+    def remove_agent_token():
+        return {"message": "Agent token removed." if auth.remove_agent_token(store) else "There was no agent token."}
+
     # ------------------------------------------------------------------ updates
     @r.get("/api/v1/updates")
     def get_updates():
@@ -627,6 +646,24 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
     def power(request: Request, action: str):
         """restart (GPU Shepherd only), reboot or shutdown (the server)."""
         return JSONResponse({"message": svc.power(action)}, status_code=202)
+
+    # ------------------------------------------------------------------ system updates (on the host)
+    @r.get("/api/v1/os-updates")
+    def get_os_updates():
+        """The server's waiting operating system updates, as the host last reported them."""
+        st = svc.os_updates_status()
+        return {"supported": st.supported, "manager": st.manager, "distro": st.distro, "waiting": st.count,
+                "installable": len(st.installable), "held": [p.name for p in st.held], "security": st.security,
+                "packages": [p.__dict__ for p in st.packages], "restart_needed": st.reboot_required,
+                "restart_packages": st.reboot_packages, "auto_security": st.auto_security, "driver_hold": st.driver_hold,
+                "busy": st.busy, "run": st.run, "message": st.message, "checked_at": st.at, "lists_at": st.lists_at,
+                "service": st.service, "command": st.command}
+
+    @r.post("/api/v1/os-updates/{action}")
+    @handle
+    def os_updates_request(request: Request, action: str):
+        """refresh, check (ask the mirrors), install (all but the held NVIDIA driver) or install-all; the host does it."""
+        return JSONResponse({"message": svc.request_os_updates(action)}, status_code=202)
 
     # ------------------------------------------------------------------ Tailscale (on the host)
     @r.get("/api/v1/tailscale")
@@ -673,7 +710,7 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         x = svc.unlock_status()
         return {"installed": x.installed, "installed_version": x.installed_version, "version": x.version,
                 "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
-                "service": x.service, "blocker": x.blocker, "reboot_needed": x.reboot_needed,
+                "service": x.service, "blocker": x.blocker, "conflict": x.conflict, "reboot_needed": x.reboot_needed,
                 "checked_at": x.checked_at, "command": x.command,
                 "cards": [{"pci": c.pci, "name": c.name, "family": c.family, "tier": c.tier, "supported": c.supported,
                            "unlocked": c.unlocked, "next_boot": c.configured, "note": c.note} for c in x.cards]}
@@ -687,6 +724,26 @@ def router(svc: Shepherd, build: dict) -> APIRouter:
         if not isinstance(cards, list):
             return JSONResponse({"error": "cards must be a list of PCI addresses"}, status_code=400)
         return JSONResponse({"message": svc.request_unlock(action, [str(c) for c in cards])}, status_code=202)
+
+    @r.get("/api/v1/nvdriver")
+    def get_nvdriver():
+        """Experimental community driver (nvdriver on the host): installed, now and after the next reboot."""
+        x = svc.nvdriver_status()
+        return {"installed": x.installed, "built": x.built, "built_kernel": x.built_kernel, "kernel": x.kernel,
+                "version": x.version, "nvidia_needed": x.nvidia_needed, "nvidia_version": x.nvidia_version,
+                "nvidia_loaded": x.nvidia_loaded, "driver_ok": x.driver_ok, "driver_blocker": x.driver_blocker,
+                "driver_replaced": x.driver_replaced, "conflict": x.conflict,
+                "state": x.state, "note": x.note, "run": x.run, "message": x.message, "busy": x.busy,
+                "service": x.service, "blocker": x.blocker, "now": x.active, "next_boot": x.configured,
+                "loaded": x.loaded, "reboot_needed": x.reboot_needed, "checked_at": x.checked_at, "command": x.command,
+                "cards": [{"pci": c.pci, "name": c.name, "driver": c.driver} for c in x.cards]}
+
+    @r.post("/api/v1/nvdriver/{action}")
+    @handle
+    def nvdriver_request(request: Request, action: str):
+        """check, driver (put in NVIDIA's driver version nvdriver needs), install, on, off or uninstall.
+        Switching drivers applies at the next reboot."""
+        return JSONResponse({"message": svc.request_nvdriver(action)}, status_code=202)
 
     @r.get("/api/v1/changelog")
     def get_changelog():

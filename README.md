@@ -1,7 +1,9 @@
+<p align="center"><img src="gpushepherd/static/favicon.svg" alt="GPU Shepherd logo" width="96"></p>
+
 # GPU Shepherd
 
 A small web dashboard that runs your self-hosted AI containers and **shares the GPUs between them
-automatically**. Start ComfyUI and your Llama Swap moves to the other GPU; stop it and the LLM
+automatically**. Start ComfyUI and your model server (a Llama Swap) moves to the other GPU; stop it and the LLM
 gets both. Everything is configured from the browser - no compose files to edit.
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -31,8 +33,8 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
 
 ## Features
 
-- **App Center**: install a Llama Swap server (with a chat model, a coding model, an embeddings model for
-  chatting with your documents, or any mix), Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
+- **App Center**: install a Llama Swap model server (with a chat model, a coding model, an embeddings model for
+  chatting with your documents, or any mix): CUDA-Swap for NVIDIA GPUs, Vulkan-Swap and the experimental ROCm-Swap for AMD GPUs, and the experimental Omni-Swap for NVIDIA and AMD GPUs together, Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
   Hermes Agent, OpenCode, SillyTavern, Open Notebook, Langflow (marked *Experimental*), ComfyUI, InvokeAI or
   Speaches (speech to text and text to speech, which Open WebUI can use for voice). Open WebUI
   and SillyTavern can make pictures with a ComfyUI you pick (Open WebUI edits them too). Apps that need a helper container get it too:
@@ -56,7 +58,12 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   how much of a model sits in system RAM, and so on).
 - **Machine overview**: CPU, RAM and every GPU at a glance, with how much each instance uses.
   An experimental **tensor unlock** (Settings) can speed up image generation on GeForce RTX cards by
-  30-55%; see [Tensor unlock](docs/advanced.md#tensor-unlock).
+  30-55%; see [Tensor unlock](docs/advanced.md#tensor-unlock). Another experimental setting can swap in
+  the community [NVIDIA driver](docs/advanced.md#community-nvidia-driver).
+- **NVIDIA and AMD together** (experimental): the *Omni-Swap* app runs one model server on
+  an NVIDIA GPU and AMD GPUs at once through llama.cpp's Vulkan build. The NVIDIA GPU is the main one: it
+  keeps a model's layers and context, and a MoE model's experts run on the AMD GPUs, so the cards' memory
+  adds up; see [NVIDIA and AMD together](docs/advanced.md#nvidia-and-amd-together).
 - **GPU policies** per instance:
   - *Fixed* - always these GPUs (e.g. ComfyUI on GPU 0).
   - *Elastic* - at least N GPUs, grows into every free GPU, shrinks when something else needs one
@@ -76,7 +83,8 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   Gemma 4, Qwen3 Coder, Devstral, gpt-oss, MiniMax, Nemotron, Qwen3 Embedding...), each saying whether it fits this
   machine's GPUs and RAM. One click downloads it in the background and adds it with its makers'
   settings: sampling, thinking on or off, image input, MTP and the GPU / RAM split. Models trending on
-  Hugging Face that fit your machine are suggested too (Settings turns that off). The model table
+  Hugging Face that fit your machine are suggested too (Settings turns that off), and the built-in list
+  refreshes from GitHub about once a day, so newer models arrive between releases. The model table
   shows each model's size on disk and the memory it needs, and **Delete file** frees the disk space.
 
   ![Suggested models](docs/screenshots/suggested-models.png)
@@ -95,7 +103,7 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   (`gpu-shepherd start comfyui`, `apps install`, `models set`...) and a documented JSON API with a
   token, for scripts and Home Assistant. All three run the same code.
 - **AI agents**: a built-in MCP server lets Claude Code, OpenCode, Cursor and other agents check
-  the GPUs, start and swap apps, install apps and add models with the API token; a start that would
+  the GPUs, start and swap apps, install apps and add models with a token of their own; a start that would
   stop or move other apps answers with the plan first. The Claude Code plugin sets it up and tells
   the agent to show you that plan and ask before each change; see [agent-plugin](agent-plugin/README.md).
 - **Light or dark**: follows your device, or pick Light or Dark with the theme button at the top.
@@ -120,6 +128,10 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   install drive any time, even after the old copy is deleted.
 - **Plain files**: everything is saved as readable YAML - easy to back up, diff, or keep in git.
 - **Updates in place**: `update.sh` or a dashboard button, with automatic rollback if an update fails.
+- **System updates and a safe NVIDIA driver**: Settings > Updates lists the server's waiting operating system
+  updates (apt) and installs them with a button. An automatic update that swaps the NVIDIA driver under running apps
+  would stop every GPU app until a restart, so automatic updates leave the driver alone, and the dashboard says when
+  a restart or a held driver update is waiting; see [System updates](docs/updates.md#system-updates-and-the-nvidia-driver).
 - **Small**: one Python process, server-rendered pages with htmx, no JavaScript build step.
 
 ## Documentation
@@ -200,7 +212,7 @@ installer's output, `nvidia-smi` and your distro; leave out passwords and tokens
 | CPU | x86-64, 4 cores |
 | RAM | 32 GB (64 GB recommended for the largest models, which keep most of their layers in system RAM) |
 | Storage | 128 GB free for models and app data; an SSD is highly preferred |
-| GPU | 1 or more discrete NVIDIA GPUs, GeForce GTX 1070 or newer (Pascal, compute capability 6.1+). AMD GPUs (RX 400 series or newer, amdgpu driver) work through Vulkan, experimentally |
+| GPU | 1 or more discrete NVIDIA GPUs, GeForce GTX 1070 or newer (Pascal, compute capability 6.1+). AMD GPUs (RX 400 series or newer, amdgpu driver) work experimentally, alone or beside NVIDIA ones (Vulkan-Swap on any of them, ROCm-Swap on newer ones) |
 
 Less may run, but isn't supported: with under 32 GB of RAM, plan on models that fit in GPU memory.
 
@@ -224,7 +236,7 @@ git clone https://github.com/TechFreak94/GPU-Shepherd.git gpu-shepherd && cd gpu
 The installer shows what the machine already has (driver, GPUs, Docker, NVIDIA Container Toolkit,
 RAM), asks a few questions with defaults (models folder, port, settings folder), and changes
 nothing until you confirm the plan. On the first run it offers a [preset](gpushepherd/presets),
-such as `starter` (a Llama Swap server, ComfyUI and Open WebUI for any 8+ GB GPU), and to download its
+such as `starter` (a model server, ComfyUI and Open WebUI for any 8+ GB GPU; the installer picks the model server that fits your GPUs), and to download its
 models. Nothing in a preset starts until you press Start. At the end it prints the address and the
 first login.
 
@@ -243,7 +255,8 @@ git clone https://github.com/TechFreak94/GPU-Shepherd.git gpu-shepherd && cd gpu
 sudo mkdir -p /opt/gpu-shepherd
 cp compose.example.yaml compose.yaml      # read the comments; adjust paths if you like
 docker compose up -d --build
-docker compose logs gpu-shepherd | grep "First start"   # the generated admin password
+docker compose logs gpu-shepherd | grep "First start"   # where the generated admin password is
+sudo cat /opt/gpu-shepherd/INITIAL_PASSWORD.txt
 ```
 
 The data folder must be mounted at the **same path** inside and outside the container (like
@@ -257,7 +270,7 @@ image published with every release. Save it as `compose.yaml` in an empty folder
 
 ```bash
 sudo docker compose up -d
-sudo docker compose logs gpu-shepherd | grep "First start"   # the generated admin password
+sudo docker compose logs gpu-shepherd | grep "First start"   # where the generated admin password is
 ```
 
 On the first start it sets up the Starter [preset](gpushepherd/presets), the same default
@@ -319,18 +332,18 @@ Containers only ever see the GPUs they were given (Docker device requests), so a
 no `CUDA_VISIBLE_DEVICES` tricks. Moving an instance re-creates its container; its data lives in
 the folders you mounted, so nothing is lost.
 
-Example with two GPUs - ComfyUI *fixed GPU 0, priority 80*, Llama Swap *elastic 1+, priority 50*:
+Example with two GPUs - ComfyUI *fixed GPU 0, priority 80*, CUDA-Swap *elastic 1+, priority 50*:
 
-| Action | ComfyUI | Llama Swap |
+| Action | ComfyUI | CUDA-Swap |
 |---|---|---|
 | Start the LLM | - | GPUs 0,1 |
 | Start ComfyUI | GPU 0 | restarted on GPU 1 |
 | Stop ComfyUI | stopped | restarted on GPUs 0,1 |
 
-With a single GPU the same settings make them take turns: starting ComfyUI moves Llama Swap to
+With a single GPU the same settings make them take turns: starting ComfyUI moves CUDA-Swap to
 the CPU (it keeps answering, slower) until ComfyUI stops. Apps given a video memory budget can
 instead share one GPU, as many as fit ([GPU settings](docs/advanced.md#gpus)). A second ComfyUI *fixed GPU 1,
-priority 40* would stop the Llama Swap when started (you are asked first), and starting the LLM
+priority 40* would stop CUDA-Swap when started (you are asked first), and starting the LLM
 again stops it, since the LLM has the higher priority.
 
 ### Letting running work finish
@@ -385,9 +398,11 @@ in the suggested models.
   generated/<id>/        files rendered for containers - do not edit
   appdata/<app>/         each app's own data
   api-token              the token for the API and commands             (mode 600)
+  agent-token.sha256     hash of the AI agent token, if you made one    (mode 600)
   state/                 what GPU Shepherd measured and decided (model memory, tuning, moves...)
   trash/                 deleted instances and files, until restored or emptied
   update/                update status, log and settings backups
+  hf-models.json, suggested-models.json   suggested model lists fetched from Hugging Face and GitHub
 ```
 
 You can edit the YAML by hand; GPU Shepherd re-reads it on every page load and shows a warning
@@ -401,7 +416,7 @@ To report a vulnerability, use GitHub's private reporting, not a public issue: s
 [SECURITY.md](SECURITY.md).
 
 GPU Shepherd controls Docker through its socket, which is root-equivalent on the host. It has a
-login (scrypt-hashed password, `SameSite=strict` session cookie), refuses state-changing requests
+login (scrypt-hashed password, `SameSite=strict` session cookie, a separate limited token for AI agents), refuses state-changing requests
 that don't come from its own pages, and sends a strict Content-Security-Policy. Still: keep it on
 a trusted network or behind a VPN/reverse proxy with authentication. Do not expose it to the
 internet. The apps it starts (ComfyUI, for one) may have no login of their own.
@@ -422,7 +437,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and
 - Import an existing `docker compose` project as instances.
 - Scheduled actions (e.g. give the LLM every GPU overnight).
 - Live log streaming, Prometheus metrics, multiple users.
-- Tested AMD support (it exists, but only through Vulkan and untried on real cards), ROCm images, and multi-host support.
+- Tested AMD support, also together with NVIDIA (it exists, through Vulkan and ROCm, but is untried on real cards), and multi-host support.
 
 ## License
 

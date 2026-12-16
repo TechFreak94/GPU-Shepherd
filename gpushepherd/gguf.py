@@ -22,11 +22,13 @@ FALLBACK_PER_TOKEN = 160_000      # KV bytes per token at f16 when a file can't 
 class Shape:
     kv_layers: float          # layers that keep a KV cache (hybrid models: only the attention ones)
     kv_width: int             # K + V values per token and layer, over all KV heads
+    moe_layers: int = 0       # a mixture-of-experts model's layers (the ones that can hold experts); 0 = not MoE
 
     def kv_bytes(self, ctx: int, cache_type: str = "f16") -> int:
         return int(ctx * self.kv_layers * self.kv_width * KV_BYTES.get(cache_type, 2.0))
 
 
+MAX_KEPT = 1 << 16          # longest array kept (per-layer values); more means a damaged header
 _cache: dict[tuple[str, int, int], Shape | None] = {}
 _lock = threading.Lock()
 
@@ -44,11 +46,18 @@ def shape(path: str) -> Shape | None:
     try:
         with open(path, "rb") as fh:
             result = _shape(metadata(fh))
-    except (OSError, ValueError, struct.error, UnicodeDecodeError):
-        result = None
+    except (OSError, ValueError, struct.error, UnicodeDecodeError, TypeError, OverflowError, RecursionError):
+        result = None                       # damaged or odd header: wrong types, huge numbers...
     with _lock:
         _cache[key] = result
     return result
+
+
+def moe_layers(path: str) -> int:
+    """A mixture-of-experts model's layer count (where its expert tensors are); 0 if it isn't one or
+    the file can't be read."""
+    s = shape(path)
+    return s.moe_layers if s else 0
 
 
 def kv_bytes(path: str, ctx: int, cache_type: str = "f16") -> int:
@@ -61,7 +70,7 @@ def kv_bytes(path: str, ctx: int, cache_type: str = "f16") -> int:
 
 def metadata(fh, wanted: tuple[str, ...] = ("general.architecture",), keep_suffixes: tuple[str, ...] = (
         ".block_count", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length",
-        ".attention.value_length", ".embedding_length", ".full_attention_interval")) -> dict:
+        ".attention.value_length", ".embedding_length", ".full_attention_interval", ".expert_count")) -> dict:
     """The header's keys that describe the model's layers (big arrays like the vocabulary are skipped)."""
     if fh.read(4) != MAGIC:
         raise ValueError("not a GGUF file")
@@ -94,11 +103,18 @@ def _value(fh, vtype: int, keep: bool):
         return _string(fh)
     if vtype == 9:
         itype, n = struct.unpack("<IQ", fh.read(12))
+        if itype == 9:
+            raise ValueError("nested GGUF arrays are not supported")
         if itype in _FIXED and not keep:
             fh.seek(_FIXED[itype] * n, os.SEEK_CUR)
             return None
-        items = [_value(fh, itype, keep) for _ in range(n)]
-        return items if keep else None
+        if not keep:
+            for _ in range(n):              # e.g. the vocabulary: read past it, keep nothing
+                _value(fh, itype, False)
+            return None
+        if n > MAX_KEPT:
+            raise ValueError("array too long")
+        return [_value(fh, itype, True) for _ in range(n)]
     raise ValueError(f"unknown GGUF value type {vtype}")
 
 
@@ -124,4 +140,6 @@ def _shape(meta: dict) -> Shape | None:
         kv_layers = min(kv_layers, -(-layers // interval))
     if not kv_heads or not (k_len + v_len):
         return None
-    return Shape(kv_layers=kv_layers, kv_width=int(kv_heads) * int(k_len + v_len))
+    experts = meta.get(f"{arch}.expert_count") or 0
+    return Shape(kv_layers=kv_layers, kv_width=int(kv_heads) * int(k_len + v_len),
+                 moe_layers=int(layers) if isinstance(experts, int) and experts > 1 else 0)

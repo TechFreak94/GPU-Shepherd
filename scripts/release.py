@@ -12,8 +12,9 @@ library only. How big the step is comes from the pull request's labels:
 
 The entry is the bullet list under a "Changelog" heading in the pull request's description when
 there is one, otherwise its title. A promotion (testing -> main) without its own bullets lists those
-of the pull requests it brings (--included-json); --fill-promotion writes them into the open
-promotion pull request before it is merged (.github/workflows/promotion.yml). Writes `version=`, `tag=` and `skip=` lines to stdout (for
+of the pull requests it brings (--included-json), and its step is the biggest among its own labels and
+theirs; --fill-promotion writes them into the open promotion pull request before it is merged
+(.github/workflows/promotion.yml). Writes `version=`, `tag=` and `skip=` lines to stdout (for
 $GITHUB_OUTPUT) and the release notes to --notes.
 
   python3 scripts/release.py --pr-json pr.json [--included-json prs.json] [--sha SHA] [--notes notes.md]
@@ -64,6 +65,18 @@ def level_for(labels: list[str]) -> str | None:
         if level in names or f"release:{level}" in names:
             return level
     return "patch"
+
+
+def highest_level(level: str, included: list[dict]) -> str:
+    """The biggest of LEVEL and the levels of the pull requests a promotion brings: a "major" or
+    "minor" label on a pull request merged into testing carries over to the promotion that releases
+    it. Pull requests labelled "no release" don't count."""
+    for p in included:
+        if isinstance(p, dict):
+            other = level_for([lb.get("name", "") for lb in p.get("labels") or []])
+            if other is not None and LEVELS.index(other) < LEVELS.index(level):
+                level = other
+    return level
 
 
 def changelog_items(body: str | None) -> list[str]:
@@ -198,8 +211,11 @@ def main(argv: list[str]) -> int:
     changelog = CHANGELOG.read_text()
     if pr and (included or is_promotion(pr)):
         items = promotion_items(pr, included)
+        if level is not None:                   # "no release" on the promotion itself still wins
+            level = highest_level(level, included)
     elif not pr and included:                   # a promotion GitHub didn't record as a merged pull request
         items = included_entries(included)
+        level = highest_level(level, included)
     else:
         items = entries(title, body, number)
     released = {line[2:] for line in changelog.splitlines() if line.startswith("- ")}

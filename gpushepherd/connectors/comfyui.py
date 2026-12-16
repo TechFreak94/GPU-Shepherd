@@ -132,9 +132,20 @@ def custom(user_dir: str | Path) -> dict[str, tuple[dict, list]]:
 
 
 def _from_flow(flow: dict, nodes: list, kind: str):
-    """The value a workflow's own node holds for one kind of mapped input (the model, width...)."""
+    """The value a workflow's own node holds for one kind of mapped input (the model, width...).
+    None when it has none, or when the input is wired to another node (a link such as ["10", 0]):
+    its value is only known when ComfyUI runs the workflow."""
     n = next((n for n in nodes if n.get("type") == kind and n.get("node_ids")), None)
-    return flow[n["node_ids"][0]]["inputs"].get(n.get("key") or kind) if n else None
+    v = flow[n["node_ids"][0]]["inputs"].get(n.get("key") or kind) if n else None
+    return v if isinstance(v, (str, int, float)) and not isinstance(v, bool) else None
+
+
+def _steps(v) -> int:
+    """A workflow's steps as a number: 25 when it has none, or none that reads as one."""
+    try:
+        return int(v) or 25
+    except (TypeError, ValueError):
+        return 25
 
 
 def settings(url: str, checkpoint: str = "", own: dict | None = None) -> dict:
@@ -151,7 +162,7 @@ def settings(url: str, checkpoint: str = "", own: dict | None = None) -> dict:
         w, h = _from_flow(flow, nodes, "width"), _from_flow(flow, nodes, "height")
         out |= {"COMFYUI_WORKFLOW": json.dumps(flow, separators=(",", ":")), "COMFYUI_WORKFLOW_NODES": nodes,
                 "IMAGE_SIZE": f"{w}x{h}" if w and h else "1024x1024",
-                "IMAGE_STEPS": int(_from_flow(flow, nodes, "steps") or 25)}
+                "IMAGE_STEPS": _steps(_from_flow(flow, nodes, "steps"))}
         model = _from_flow(flow, nodes, "model") or ""
     else:
         out |= {"COMFYUI_WORKFLOW": json.dumps(GENERATE, separators=(",", ":")), "COMFYUI_WORKFLOW_NODES": GENERATE_NODES,

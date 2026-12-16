@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import AMD_BASE, gpu_label, gpu_vendor
 
@@ -31,6 +32,7 @@ class Gpu:
     bus_id: str = ""     # PCI address as lspci -D prints it, e.g. 0000:01:00.0
     uuid: str = ""       # GPU-xxxxxxxx-..., which CUDA_VISIBLE_DEVICES also accepts
     render: str = ""     # AMD: its render node, e.g. /dev/dri/renderD128
+    gfx: str = ""        # AMD: its GPU architecture as ROCm names it (gfx1100), "" if unknown
 
     @property
     def vendor(self) -> str:
@@ -117,7 +119,12 @@ def explain_failure(output: str, code: int) -> str:
 
 
 def _num(text: str) -> float:
-    return float(text) if text not in ("", "[N/A]", "N/A") else 0.0
+    """A number nvidia-smi printed; 0 for its placeholders ("[N/A]", "[Not Supported]",
+    "[Insufficient Permissions]"...), so the GPU is still listed (0 = not known)."""
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
 
 
 def _bus(text: str) -> str:
@@ -144,7 +151,38 @@ def render_nodes(indices: list[int]) -> list[str] | None:
 
 
 DRM = "/sys/class/drm"
+KFD = "/sys/class/kfd/kfd/topology/nodes"
 AMD_VENDOR = "0x1002"
+# The GPU architectures llama.cpp's ROCm build (and so ROCm-Swap's image) is built for: Instinct
+# MI100/MI200/MI300, RX 6800/6900 (RDNA2), RX 7000 (RDNA3), Strix APUs and RX 9000 (RDNA4). Older
+# cards (Polaris RX 400/500, Vega, RX 5000) and the smaller RDNA2 ones run through Vulkan instead.
+ROCM_TARGETS = frozenset({"gfx908", "gfx90a", "gfx942", "gfx1030", "gfx1100", "gfx1101", "gfx1102",
+                          "gfx1150", "gfx1151", "gfx1200", "gfx1201"})
+
+
+def rocm_ok(gpus: list[Gpu]) -> bool:
+    """Whether ROCm-Swap's image runs on every one of these AMD GPUs (False if there are none)."""
+    return bool(gpus) and all(g.gfx in ROCM_TARGETS for g in gpus)
+
+
+def kfd_targets(kfd: str = KFD) -> dict[int, str]:
+    """Render node minor (128 for renderD128) -> the GPU's architecture ("gfx1100"), from the
+    amdgpu driver's compute (KFD) topology. Its gfx_target_version is major * 10000 + minor * 100
+    + stepping, the last two in hex in the name: 90010 is gfx90a. Empty if it can't be read."""
+    out = {}
+    try:
+        nodes = os.listdir(kfd)
+    except OSError:
+        return out
+    for node in nodes:
+        props = dict(line.split(None, 1) for line in _read(os.path.join(kfd, node, "properties")).splitlines()
+                     if len(line.split(None, 1)) == 2)
+        version, minor = props.get("gfx_target_version", "0"), props.get("drm_render_minor", "")
+        if not (version.isdigit() and int(version) and minor.isdigit()):
+            continue                             # a CPU node
+        v = int(version)
+        out[int(minor)] = f"gfx{v // 10000}{v // 100 % 100:x}{v % 100:x}"
+    return out
 
 
 def amd_gpus(drm: str = DRM) -> list[Gpu]:
@@ -178,8 +216,10 @@ def amd_gpus(drm: str = DRM) -> list[Gpu]:
         bus = os.path.basename(os.path.realpath(dev))
         found.append((bus if bus.count(":") == 2 else "", int(card[4:]), name, used, total, busy, render))
     found.sort(key=lambda x: (x[0] or "~", x[1]))
+    gfx = kfd_targets() if found else {}
     return [Gpu(AMD_BASE + n, name, int(used) / 2**20 if used.isdigit() else 0.0, int(total) / 2**20,
-                float(busy) if busy.isdigit() else 0.0, bus, render=render)
+                float(busy) if busy.isdigit() else 0.0, bus, render=render,
+                gfx=gfx.get(int(render.rsplit("renderD", 1)[-1]), "") if render[-1:].isdigit() else "")
             for n, (bus, _, name, used, total, busy, render) in enumerate(found)]
 
 
@@ -198,12 +238,12 @@ def cuda_names(indices: list[int]) -> list[str] | None:
     return names if all(names) else None
 
 
-def physical_cores() -> int:
+def physical_cores(cpuinfo: str = "/proc/cpuinfo", sys_root: str = "/sys/devices/system/cpu") -> int:
     """Physical CPU cores (best llama.cpp thread count for CPU-offloaded work)."""
     pairs = set()
     phys = core = None
     try:
-        with open("/proc/cpuinfo", encoding="utf-8") as fh:
+        with open(cpuinfo, encoding="utf-8") as fh:
             for line in fh:
                 if line.startswith("physical id"):
                     phys = line.split(":")[1].strip()
@@ -215,4 +255,15 @@ def physical_cores() -> int:
                     phys = core = None
     except OSError:
         pass
-    return len(pairs) or max(1, (os.cpu_count() or 2) // 2)
+    return len(pairs) or _sys_cores(sys_root) or max(1, os.cpu_count() or 1)
+
+
+def _sys_cores(root: str = "/sys/devices/system/cpu") -> int:
+    """Physical cores from sysfs topology (ARM's /proc/cpuinfo has no core ids); 0 if unknown."""
+    pairs = set()
+    for topo in Path(root).glob("cpu[0-9]*/topology"):
+        try:
+            pairs.add(((topo / "physical_package_id").read_text().strip(), (topo / "core_id").read_text().strip()))
+        except OSError:
+            continue
+    return len(pairs)

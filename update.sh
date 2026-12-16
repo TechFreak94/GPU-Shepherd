@@ -27,6 +27,7 @@ ASSUME_YES=0
 STASH=0
 REBUILD=0
 SWITCH_TO=""            # --branch: the branch to follow from now on
+ASKED=0                 # the switch to SWITCH_TO was already confirmed, so the update isn't asked again
 ROLLBACK=0
 RESTORE=0
 RESTORE_FILE=""
@@ -71,6 +72,10 @@ rebuild GPU Shepherd.
   --enable-dashboard-updates   install a systemd service so the dashboard can check for updates
                                daily and update when you press its button
   --disable-dashboard-updates  remove that service again
+  --driver-auto-updates hold|allow
+                               Debian/Ubuntu: hold the NVIDIA driver out of unattended-upgrades (the
+                               default, so an automatic update can't stop GPU apps until a restart),
+                               or let it update the driver again
   --gpu-links                  only make sure NVIDIA GPUs stay in containers through a systemd reload
                                (/dev/char links, now and at every boot); every run does this too
   -q, --quiet                  print less
@@ -95,7 +100,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # files: a known NVIDIA Container Toolkit issue. Package updates reload systemd too, so the links
 # must always be there: they are made at every run of this script (the daily check included), at
 # boot by a small service (gpu-shepherd-nvidia-links), and by a udev rule when the driver loads.
-# Unit files are also only rewritten when they change. (gpu-unlock.sh has the same helpers.)
+# Unit files are also only rewritten when they change. (gpu-unlock.sh and nvdriver.sh have the same helpers.)
 UDEV_RULE=$T/etc/udev/rules.d/71-nvidia-dev-char.rules
 LINKS_UNIT=gpu-shepherd-nvidia-links.service
 UNITS_CHANGED=0
@@ -155,6 +160,250 @@ reload_units() {   # only after a unit file changed or went away
     UNITS_CHANGED=0
 }
 
+json_str() {   # a JSON string literal
+    local s=${1//\\/\\\\}
+    s=${s//\"/\\\"}; s=${s//$'\t'/ }; s=${s//$'\r'/}; s=${s//$'\n'/\\n}
+    s=${s//[[:cntrl:]]/}                 # any other control character would make the file unreadable as JSON
+    printf '"%s"' "$s"
+}
+
+# Automatic NVIDIA driver updates. If unattended-upgrades replaces the driver's libraries while the
+# old kernel module is still loaded, every GPU app that starts afterwards fails with "Driver/library
+# version mismatch" until the machine restarts. So on Debian and Ubuntu, unattended-upgrades is told
+# to leave the NVIDIA driver alone (every other update stays automatic); you install driver updates
+# with `sudo apt upgrade` when a restart suits you, and the dashboard says when some are waiting.
+# Where the driver comes as Ubuntu's ready-built modules (linux-modules-nvidia-*), new kernels wait
+# too: a new kernel brings the newer driver's module, so after a reboot it wouldn't match the held
+# libraries. The file is only written when it is missing, so --driver-auto-updates allow (which
+# leaves it without rules) is kept; delete the file and the next run puts the hold back.
+DRIVER_HOLD=$T/etc/apt/apt.conf.d/51gpu-shepherd-nvidia
+DRIVER_AUTO=""          # --driver-auto-updates hold|allow
+NVDRIVER_HOLD=$T/etc/apt/apt.conf.d/52gpu-shepherd-nvdriver   # nvdriver.sh's: no new kernel while it is installed
+NVIDIA_PKG='^(?!(lib)?nvidia-container).*(nvidia|libcuda|libnvcuvid|libnvoptix)'
+nvidia_debs() {   # the installed NVIDIA driver packages (not the Container Toolkit), one per line
+    have dpkg-query || return 0
+    dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null |
+        awk '$1 == "ii" && $2 ~ /nvidia|libcuda|libnvcuvid|libnvoptix/ && $2 !~ /^(lib)?nvidia-container/ { print $2 }'
+}
+driver_hold_active() { [ -f "$DRIVER_HOLD" ] && grep -q '^Unattended-Upgrade::Package-Blacklist' "$DRIVER_HOLD"; }
+hold_driver_updates() {   # hold_driver_updates [hold|allow]: write the unattended-upgrades rules
+    local mode=${1:-hold} debs
+    { [ "$(id -u)" -eq 0 ] || [ -n "$T" ]; } && [ -d "$T/etc/apt/apt.conf.d" ] || return 0
+    if [ -z "${1:-}" ]; then          # the automatic run: only once, and only with an NVIDIA driver from apt
+        [ ! -e "$DRIVER_HOLD" ] || return 0
+        debs=$(nvidia_debs)
+        [ -n "$debs" ] || return 0
+    else
+        debs=$(nvidia_debs)
+    fi
+    {
+        echo "// Written by GPU Shepherd ($HERE/update.sh)."
+        if [ "$mode" = allow ]; then
+            echo "// You chose to let unattended-upgrades update the NVIDIA driver (--driver-auto-updates allow)."
+            echo "// GPU apps then stop working after such an update until the machine restarts."
+            echo "// Hold driver updates again with: sudo $HERE/update.sh --driver-auto-updates hold"
+        else
+            echo "// unattended-upgrades leaves the NVIDIA driver alone: replacing it while the old one is loaded"
+            echo "// stops every GPU app until a restart. Install driver updates when a restart suits you:"
+            echo "// sudo apt upgrade, then restart. Undo: sudo $HERE/update.sh --driver-auto-updates allow"
+            echo "// (deleting this file only lasts until the next update)."
+            echo "Unattended-Upgrade::Package-Blacklist {"
+            echo "    \"$NVIDIA_PKG\";"
+            if grep -q '^linux-modules-nvidia-' <<<"$debs"; then
+                echo "    // ready-built driver modules: a new kernel brings the new driver's module, so it waits too"
+                echo "    \"^linux-(image|headers|modules|objects|signatures|generic|lowlatency|virtual|oem)\";"
+            fi
+            echo "};"
+        fi
+    } >"$DRIVER_HOLD.tmp" && mv -f "$DRIVER_HOLD.tmp" "$DRIVER_HOLD" || { rm -f "$DRIVER_HOLD.tmp"; return 0; }
+    [ -n "${1:-}" ] || info "Automatic updates now leave the NVIDIA driver alone, so they can't stop GPU apps until a
+    restart. Install driver updates when a restart suits you (sudo apt upgrade, then restart); the dashboard
+    says when some are waiting. To let them update it anyway: sudo $HERE/update.sh --driver-auto-updates allow"
+}
+
+# What the dashboard shows about the NVIDIA driver, in <data dir>/update/driver.json: the version
+# of the loaded kernel module, the version of the installed libraries (different: restart needed),
+# whether automatic driver updates are held, and the held updates waiting to be installed.
+write_driver_status() {
+    nvidia_host && [ -d "$DATA_DIR" ] || return 0
+    local loaded="" installed="" lib waiting="" first=1 p
+    loaded=$(head -n 1 "$T/proc/driver/nvidia/version" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true)
+    lib=$(ldconfig -p 2>/dev/null | awk '/libnvidia-ml\.so\.1 / { print $NF; exit }' || true)
+    [ -z "$lib" ] || lib=$(readlink -f "$lib" 2>/dev/null || echo "$lib")
+    installed=$(sed -n 's/.*libnvidia-ml\.so\.\([0-9][0-9.]*[0-9]\)$/\1/p' <<<"$lib")
+    if driver_hold_active && have apt; then
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            [ "$first" -eq 1 ] || waiting+=","
+            first=0; waiting+=$(json_str "$p")
+        done < <(apt list --upgradable 2>/dev/null | sed -n 's|^\([^/ ]*\)/.*|\1|p' |
+                 grep -E 'nvidia|libcuda|libnvcuvid|libnvoptix' | grep -vE '^(lib)?nvidia-container' || true)
+    fi
+    mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+    printf '{"checked_at":%s,"loaded":%s,"installed":%s,"held":%s,"waiting":[%s]}\n' \
+        "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" "$(json_str "$loaded")" "$(json_str "$installed")" \
+        "$(driver_hold_active && echo true || echo false)" "$waiting" >"$STATE_DIR/driver.json.tmp" &&
+        mv -f "$STATE_DIR/driver.json.tmp" "$STATE_DIR/driver.json" || true
+}
+
+# One update at a time (the daily check, the dashboard, system updates and you could overlap): false
+# when another run holds the lock. Root's lock is in /run, which only root writes (in /tmp another
+# user could put a link in its place).
+update_lock() {
+    local lock_dir=/tmp; [ "$(id -u)" -ne 0 ] || [ ! -d /run/lock ] || lock_dir=/run/lock
+    if have flock && { exec 9>"$lock_dir/gpu-shepherd-update-$(id -u).lock"; } 2>/dev/null && ! flock -n 9; then
+        return 1
+    fi
+    return 0
+}
+
+# System updates: Settings > System updates lists the operating system's waiting package updates and
+# installs them, through the same request file as updates ("os" and refresh|check|install|install-all
+# on line 2). gpushepherd/os_updates.py reads the answers in <data dir>/os-updates/: state.json (the
+# run's state and the waiting packages) and log.txt (the last check or install). apt only for now
+# (Debian, Ubuntu and their relatives); elsewhere the card names the command to use. "install"
+# keeps the NVIDIA driver hold above: driver updates (and kernels, with ready-built driver modules)
+# wait until "install-all", which then needs a restart. Every run of this script refreshes the list
+# from apt's cache, so the daily check keeps it current; "check" asks the mirrors first.
+OS_DIR=""               # set once DATA_DIR is known
+os_manager() {
+    if have apt-get && have dpkg-query; then echo apt
+    elif have dnf; then echo dnf
+    elif have zypper; then echo zypper
+    elif have pacman; then echo pacman
+    fi
+}
+os_kind() {   # os_kind PACKAGE: driver, kernel, docker or nothing (the card explains each)
+    case "$1" in
+        nvidia-container*|libnvidia-container*) echo "" ;;
+        *nvidia*|*libcuda*|*libnvcuvid*|*libnvoptix*) echo driver ;;
+        linux-image*|linux-headers*|linux-modules*|linux-objects*|linux-signatures*|linux-generic*|linux-lowlatency*|linux-virtual*|linux-oem*) echo kernel ;;
+        docker*|containerd*|runc|moby-*) echo docker ;;
+        *) echo "" ;;
+    esac
+}
+os_upgradable() {   # "name suites new-version installed-version" per waiting update, from apt's cache
+    apt list --upgradable 2>/dev/null |
+        sed -n 's|^\([^/ ]*\)/\([^ ]*\) \([^ ]*\) [^ ]* \[upgradable from: \([^]]*\)\]$|\1 \2 \3 \4|p' || true
+}
+OS_HOLD_ON=0; OS_HOLD_KERNEL=0
+os_hold_rules() {   # which updates the driver holds keep back (sets OS_HOLD_ON and OS_HOLD_KERNEL)
+    OS_HOLD_ON=0; OS_HOLD_KERNEL=0
+    if driver_hold_active; then
+        OS_HOLD_ON=1
+        if grep -q '"\^linux-' "$DRIVER_HOLD" 2>/dev/null; then OS_HOLD_KERNEL=1; fi
+    fi
+    # The community driver (nvdriver.sh) is built for the running kernel: kernels wait while it is installed.
+    if grep -qs '"\^linux-' "$NVDRIVER_HOLD"; then OS_HOLD_ON=1; OS_HOLD_KERNEL=1; fi
+}
+os_held() {   # os_held KIND: true if the driver hold keeps this kind of update back
+    [ "$OS_HOLD_ON" -eq 1 ] && { [ "$1" = driver ] || { [ "$1" = kernel ] && [ "$OS_HOLD_KERNEL" -eq 1 ]; }; }
+}
+os_pins() {   # apt preferences that keep each held package at its installed version (for "install")
+    local name suite new old
+    os_hold_rules
+    while read -r name suite new old; do
+        [ -n "$name" ] && os_held "$(os_kind "$name")" || continue
+        printf 'Package: %s\nPin: version %s\nPin-Priority: 1001\n\n' "$name" "$old"
+    done < <(os_upgradable)
+}
+write_os_status() {   # write_os_status idle|busy|done|failed|keep "message" (keep: the last state and message)
+    [ -n "$OS_DIR" ] && [ -d "$DATA_DIR" ] || return 0
+    mkdir -p "$OS_DIR" 2>/dev/null || return 0
+    local state=$1 msg mgr pkgs="" first=1 name suite new old kind held security count=0 reboot=false rpkgs="" p
+    local lists="" auto=false distro=""
+    msg=$(json_str "${2:-}")
+    if [ "$state" = keep ]; then
+        state=$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$OS_DIR/state.json" 2>/dev/null || true)
+        msg="\"$(sed -n 's/.*"message":"\(\([^"\\]\|\\.\)*\)".*/\1/p' "$OS_DIR/state.json" 2>/dev/null || true)\""
+        case "$state" in done|failed) ;; *) state=idle; msg='""' ;; esac
+    fi
+    mgr=$(os_manager)
+    distro=$(. "$T/etc/os-release" 2>/dev/null && echo "${PRETTY_NAME:-}" || true)
+    if [ "$mgr" = apt ]; then
+        os_hold_rules
+        while read -r name suite new old; do
+            [ -n "$name" ] || continue
+            count=$((count + 1)); [ "$count" -le 500 ] || continue
+            kind=$(os_kind "$name"); held=false; security=false
+            if os_held "$kind"; then held=true; fi
+            case "$suite" in *-security*) security=true ;; esac
+            [ "$first" -eq 1 ] || pkgs+=","
+            first=0
+            pkgs+="{\"name\":$(json_str "$name"),\"version\":$(json_str "$new"),\"from\":$(json_str "$old"),\"security\":$security,\"kind\":$(json_str "$kind"),\"held\":$held}"
+        done < <(os_upgradable)
+        p=$(stat -c %Y "$T/var/cache/apt/pkgcache.bin" 2>/dev/null || true)
+        [ -z "$p" ] || lists=$(date -u -d "@$p" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)
+        grep -qs 'Unattended-Upgrade "1"' "$T/etc/apt/apt.conf.d/20auto-upgrades" && auto=true
+    fi
+    if [ -f "$T/var/run/reboot-required" ]; then
+        reboot=true; first=1
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            [ "$first" -eq 1 ] || rpkgs+=","
+            first=0; rpkgs+=$(json_str "$p")
+        done < <(sort -u "$T/var/run/reboot-required.pkgs" 2>/dev/null | head -n 50 || true)
+    fi
+    printf '{"at":%s,"state":%s,"message":%s,"manager":%s,"distro":%s,"lists_at":%s,"auto_security":%s,"driver_hold":%s,"count":%s,"packages":[%s],"reboot_required":%s,"reboot_packages":[%s]}\n' \
+        "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" "$(json_str "$state")" "$msg" "$(json_str "$mgr")" \
+        "$(json_str "$distro")" "$(json_str "$lists")" "$auto" "$([ "$OS_HOLD_ON" -eq 1 ] && echo true || echo false)" \
+        "$count" "$pkgs" "$reboot" "$rpkgs" >"$OS_DIR/state.json.tmp" &&
+        mv -f "$OS_DIR/state.json.tmp" "$OS_DIR/state.json" || true
+}
+os_status_refresh() {   # every run: the list from apt's cache, unless a check or install is running now
+    [ -n "$OS_DIR" ] && [ -d "$DATA_DIR" ] || return 0
+    if grep -qs '"state":"busy"' "$OS_DIR/state.json" &&
+       [ $(( $(date +%s) - $(stat -c %Y "$OS_DIR/state.json" 2>/dev/null || echo 0) )) -lt 7200 ]; then
+        return 0
+    fi
+    write_os_status keep
+}
+os_request() {   # os_request refresh|check|install|install-all, asked from the dashboard
+    local action=${1:-refresh} prefs="" pins ok=0 before after
+    [ -n "$OS_DIR" ] || return 0
+    mkdir -p "$OS_DIR"
+    if [ "$action" = refresh ]; then exec >/dev/null 2>&1; else exec >"$OS_DIR/log.txt" 2>&1; fi   # keep the last change's log
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) system updates, from the dashboard: $action"
+    case "$action" in refresh|check|install|install-all) ;; *) write_os_status failed "unknown request"; return 0 ;; esac
+    if ! update_lock; then
+        write_os_status failed "Another update is running; try again when it has finished."; return 0
+    fi
+    if [ "$(os_manager)" != apt ] || [ "$action" = refresh ]; then write_os_status keep; return 0; fi
+    { [ "$(id -u)" -eq 0 ] || [ -n "$T" ]; } || { write_os_status failed "update.sh isn't running as root."; return 0; }
+    # no questions (keep changed config files, let needrestart only list what it would restart)
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l APT_LISTCHANGES_FRONTEND=none
+    local opts=(-o DPkg::Lock::Timeout=600)        # unattended-upgrades may be running: wait for it
+    write_os_status busy "Asking the package mirrors for updates"
+    if ! apt-get "${opts[@]}" update; then
+        write_os_status failed "Could not refresh the package lists (offline, or a mirror is down?); see the log."; return 0
+    fi
+    if [ "$action" = check ]; then write_os_status idle ""; return 0; fi
+    if [ "$action" = install ]; then
+        pins=$(os_pins)
+        if [ -n "$pins" ]; then
+            # Held NVIDIA updates stay at their installed versions for this run only (an apt
+            # preferences file used by this command alone, so nothing is left behind if it stops).
+            prefs=$(mktemp)
+            { cat "$T/etc/apt/preferences" 2>/dev/null || true; echo; printf '%s\n' "$pins"; } >"$prefs"
+            opts+=(-o "Dir::Etc::Preferences=$prefs")
+            echo "Keeping the NVIDIA driver$([ "$OS_HOLD_KERNEL" -eq 1 ] && echo " and kernel") at the installed version (Install everything includes them)."
+        fi
+    fi
+    before=$(os_upgradable | wc -l)
+    write_os_status busy "Installing updates"
+    if apt-get "${opts[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            --with-new-pkgs upgrade; then ok=1; fi
+    [ -z "$prefs" ] || rm -f "$prefs"
+    after=$(os_upgradable | wc -l)
+    write_driver_status
+    if [ "$ok" -eq 1 ]; then
+        echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) done"
+        write_os_status "done" "Installed $(( before > after ? before - after : 0 )) update(s)."
+    else
+        write_os_status failed "Some updates could not be installed; see the log."
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --check)        CHECK=1; shift ;;
@@ -172,6 +421,8 @@ while [ $# -gt 0 ]; do
         --from-dashboard) FROM_DASHBOARD=1; ASSUME_YES=1; shift ;;
         --finish)       FINISH="${2:?}"; shift 2 ;;
         --gpu-links)    GPU_LINKS=1; shift ;;
+        --driver-auto-updates) DRIVER_AUTO="${2:-}"; shift $(( $# > 1 ? 2 : 1 ))
+                        case "$DRIVER_AUTO" in hold|allow) ;; *) err "--driver-auto-updates needs hold or allow"; exit 1 ;; esac ;;
         -q|--quiet)     QUIET=1; shift ;;
         -h|--help)      usage; exit 0 ;;
         *)              usage >&2; err "unknown option: $1"; exit 1 ;;
@@ -180,11 +431,22 @@ done
 
 # --------------------------------------------------------------------------- where things are
 
+# compose.yaml values: the data folder (KEY: value or - KEY=value, with or without quotes or a
+# trailing comment) and the host port mapped to 8090 ("9000:8090", 9000:8090, "127.0.0.1:9000:8090",
+# "9000:8090/tcp"). Empty when not found.
+compose_data_dir() {
+    sed -n -E "s/^[[:space:]]*(-[[:space:]]*)?[\"']?SHEPHERD_DATA_DIR[[:space:]]*[:=][[:space:]]*//p" "$1" | head -n 1 |
+        sed -E "s/[[:space:]]+#.*\$//; s/[[:space:]]+\$//; s/^[\"']//; s/[\"']\$//"
+}
+compose_port() {
+    sed -n -E "s/^[[:space:]]*-[[:space:]]*[\"']?([0-9.]+:|\\[[0-9a-fA-F:]*\\]:)?([0-9]+):8090(\\/tcp)?[\"']?([[:space:]].*)?\$/\\2/p" "$1" | head -n 1
+}
+
 # The data folder and port come from compose.yaml, the same way install.sh reads them.
 DATA_DIR=""; PORT=""
 if [ -f "$HERE/compose.yaml" ]; then
-    DATA_DIR=$(sed -n 's/^ *SHEPHERD_DATA_DIR: *//p' "$HERE/compose.yaml" | head -n 1)
-    PORT=$(sed -n 's/^ *- *"\([0-9]*\):8090".*/\1/p' "$HERE/compose.yaml" | head -n 1)
+    DATA_DIR=$(compose_data_dir "$HERE/compose.yaml")
+    PORT=$(compose_port "$HERE/compose.yaml")
 fi
 DATA_DIR=${DATA_DIR:-/opt/gpu-shepherd}
 PORT=${PORT:-8090}
@@ -193,18 +455,34 @@ STATUS="$STATE_DIR/status.json"
 REQUEST="$STATE_DIR/request"
 PREVIOUS="$STATE_DIR/previous-commit"
 BACKUPS="$STATE_DIR/backups"
+OS_DIR="$DATA_DIR/os-updates"         # system updates (see os_request)
 SAVED_IMAGE=gpu-shepherd:previous   # the image that ran before the last update
 SAVED_IMAGE_FILE="$STATE_DIR/previous-image"
 PREV_BRANCH_FILE="$STATE_DIR/previous-branch"   # "branch commit" the clone was on before --branch switched it
 
 # Docker is root-equivalent, so this needs root unless you can already use docker.
-if [ "$(id -u)" -ne 0 ] && { [ -n "$SERVICE" ] || ! docker info >/dev/null 2>&1; }; then
+if [ -z "$T" ] && [ "$(id -u)" -ne 0 ] && { [ -n "$SERVICE" ] || [ -n "$DRIVER_AUTO" ] || ! docker info >/dev/null 2>&1; }; then
     have sudo || { err "run this as root"; exit 1; }
     exec sudo -- "$HERE/$(basename "$0")" "${ARGS[@]}"
 fi
 
 # Every run (the daily check too) keeps the NVIDIA /dev/char links in place: see keep_gpus_after_boot.
 keep_gpus_after_boot
+# ...and keeps automatic updates from swapping the NVIDIA driver under running apps (see hold_driver_updates).
+if [ -n "$DRIVER_AUTO" ]; then
+    [ -n "$(nvidia_debs)" ] || { err "no NVIDIA driver installed with apt here: nothing to hold"; exit 1; }
+    hold_driver_updates "$DRIVER_AUTO"
+    write_driver_status
+    if [ "$DRIVER_AUTO" = hold ]; then say "unattended-upgrades now leaves the NVIDIA driver alone ($DRIVER_HOLD).
+    Install driver updates when a restart suits you: sudo apt upgrade, then restart."
+    else say "unattended-upgrades may update the NVIDIA driver again; GPU apps stop working after such an
+    update until the machine restarts. Hold it again with: sudo $HERE/update.sh --driver-auto-updates hold"; fi
+    exit 0
+fi
+hold_driver_updates
+write_driver_status
+# ...and the list of waiting system updates (not for Tailscale's or the card's own requests)
+case "$(head -n 1 "$REQUEST" 2>/dev/null || true)" in tailscale|os) ;; *) os_status_refresh ;; esac
 if [ "$GPU_LINKS" -eq 1 ]; then
     if nvidia_host; then say "NVIDIA GPUs stay in containers through a systemd reload (/dev/char links, $LINKS_UNIT)"
     else info "No NVIDIA driver and Container Toolkit here (or WSL2): no /dev/char links needed"; fi
@@ -248,18 +526,18 @@ ask_yes() {   # ask_yes "question" - returns 0 for yes; --yes answers yes
 
 # --------------------------------------------------------------------------- status for the dashboard
 
-json_str() {   # a JSON string literal
-    local s=${1//\\/\\\\}
-    s=${s//\"/\\\"}; s=${s//$'\t'/ }; s=${s//$'\r'/}; s=${s//$'\n'/\\n}
-    s=${s//[[:cntrl:]]/}                 # any other control character would make the file unreadable as JSON
-    printf '"%s"' "$s"
-}
 service_enabled() { have systemctl && systemctl is-enabled --quiet "$UNIT.path" 2>/dev/null; }
 # The dashboard's (experimental) gpu-unlock setting goes through gpu-unlock.sh's own small service;
 # it comes with dashboard updates, and an update brings in its latest version.
 unlock_service() {
     [ -f "$HERE/gpu-unlock.sh" ] && service_enabled || return 0
     bash "$HERE/gpu-unlock.sh" --install-service --quiet || warn "could not set up the gpu-unlock service (Settings > Experimental)"
+}
+
+# The same for the (experimental) community driver setting, nvdriver.sh.
+nvdriver_service() {
+    [ -f "$HERE/nvdriver.sh" ] && service_enabled || return 0
+    bash "$HERE/nvdriver.sh" --install-service --quiet || warn "could not set up the nvdriver service (Settings > Experimental)"
 }
 
 version_at() {   # version_at REF: the version number in gpushepherd/__init__.py at that commit
@@ -402,19 +680,10 @@ fi
 
 # --------------------------------------------------------------------------- dashboard service
 
-if [ "$SERVICE" = enable ]; then
-    { have systemctl && [ -d /run/systemd/system ]; } || { err "systemd is needed for dashboard updates (on WSL2:
-       set [boot] systemd=true in /etc/wsl.conf, then wsl --shutdown in Windows)"; exit 1; }
-    [ -d "$DATA_DIR" ] || { err "$DATA_DIR does not exist yet; run install.sh first"; exit 1; }
-    mkdir -p "$STATE_DIR"
-    # The service runs this script as root from this folder, so whoever can change the folder can
-    # run commands as root. Fine for an account that can already use sudo or docker; worth knowing
-    # for any other.
-    if [ "$OWNER" != root ]; then
-        warn "this folder belongs to $OWNER, and the update service runs update.sh from it as root:
-         whoever can log in as $OWNER (or change files here) can run commands as root. If $OWNER is
-         not an account you trust like root, make root the owner: sudo chown -R root:root $HERE"
-    fi
+# The dashboard updates' units. Written by --enable-dashboard-updates, and again by every update
+# while they are on (see refresh_update_units), so a fix to them reaches existing installs.
+# The service exits 10 after a check that finds an update, which isn't a failure.
+write_update_units() {
     put_unit "$UNIT_DIR/$UNIT.path" <<EOF
 # Written by $HERE/update.sh --enable-dashboard-updates. Remove with --disable-dashboard-updates.
 [Unit]
@@ -435,6 +704,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+SuccessExitStatus=10
 # Through bash, so SELinux (Fedora, RHEL) lets systemd run it from a clone in a home folder.
 ExecStart=/bin/bash "$HERE/update.sh" --from-dashboard
 EOF
@@ -464,9 +734,31 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+}
+refresh_update_units() {   # rewrite them if they differ from this version's (root, dashboard updates on)
+    [ "$(id -u)" -eq 0 ] && service_enabled || return 0
+    write_update_units
+    [ "$UNITS_CHANGED" -eq 0 ] || reload_units || warn "could not reload systemd after updating the update service's units"
+}
+
+if [ "$SERVICE" = enable ]; then
+    { have systemctl && [ -d /run/systemd/system ]; } || { err "systemd is needed for dashboard updates (on WSL2:
+       set [boot] systemd=true in /etc/wsl.conf, then wsl --shutdown in Windows)"; exit 1; }
+    [ -d "$DATA_DIR" ] || { err "$DATA_DIR does not exist yet; run install.sh first"; exit 1; }
+    mkdir -p "$STATE_DIR"
+    # The service runs this script as root from this folder, so whoever can change the folder can
+    # run commands as root. Fine for an account that can already use sudo or docker; worth knowing
+    # for any other.
+    if [ "$OWNER" != root ]; then
+        warn "this folder belongs to $OWNER, and the update service runs update.sh from it as root:
+         whoever can log in as $OWNER (or change files here) can run commands as root. If $OWNER is
+         not an account you trust like root, make root the owner: sudo chown -R root:root $HERE"
+    fi
+    write_update_units
     [ "$UNITS_CHANGED" -eq 0 ] || reload_units
     systemctl enable --no-reload --now "$UNIT.path" "$UNIT-check.timer" >/dev/null
     unlock_service
+    nvdriver_service
     say "Dashboard updates are on: GPU Shepherd checks for updates daily, and Settings > Updates"
     echo "    (or the notice on the dashboard) can check now or update. Turn it off with:"
     echo "      sudo $HERE/update.sh --disable-dashboard-updates"
@@ -574,13 +866,15 @@ ts_request() {   # ts_request refresh|install|up|down|https-on|https-off|logout
     esac
 }
 
-# A request from the dashboard: "check" or "update". Taken (deleted) first, so systemd doesn't
+# A request from the dashboard: check, update, branch, credentials, reboot/poweroff, tailscale or os
+# (line 2: the branch, the Tailscale action or the system updates action). Taken (deleted) first, so systemd doesn't
 # start us again for the same request; the output goes to a log the dashboard shows.
 if [ "$FROM_DASHBOARD" -eq 1 ]; then
     action=$(head -n 1 "$REQUEST" 2>/dev/null | head -c 16 | tr -dc "[:lower:]" || true)
     request_arg=$(sed -n 2p "$REQUEST" 2>/dev/null | head -c 100 | tr -dc 'A-Za-z0-9._/-' || true)
     rm -f "$REQUEST"
     if [ "$action" = tailscale ]; then ts_request "$request_arg"; exit 0; fi
+    if [ "$action" = os ]; then os_request "$request_arg"; exit 0; fi
     exec >"$STATE_DIR/log.txt" 2>&1
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) requested from the dashboard: ${action:-nothing}"
     case "$action" in
@@ -608,11 +902,7 @@ fi
 
 # One update at a time (the daily check, the dashboard and you could overlap).
 if [ -z "$FINISH" ]; then
-    # root's lock is in /run, which only root writes (in /tmp another user could put a link in its place)
-    lock_dir=/tmp; [ "$(id -u)" -ne 0 ] || [ ! -d /run/lock ] || lock_dir=/run/lock
-    if have flock && { exec 9>"$lock_dir/gpu-shepherd-update-$(id -u).lock"; } 2>/dev/null && ! flock -n 9; then
-        err "another update is already running"; exit 1
-    fi
+    update_lock || { err "another update is already running"; exit 1; }
 fi
 
 # Restart or shut down the server, as asked from the dashboard (never in the middle of an update,
@@ -667,7 +957,8 @@ save_recovery() {
         rm -f "$SAVED_IMAGE_FILE"
     fi
     stamp="$(date -u +%Y%m%d-%H%M%S)-$(g rev-parse --short HEAD)"
-    if (cd "$DATA_DIR" && tar -czf "$BACKUPS/settings-$stamp.tar.gz" --ignore-failed-read \
+    # umask: the backup holds app passwords and keys, so it is never readable by others, even briefly
+    if (umask 077; cd "$DATA_DIR" && tar -czf "$BACKUPS/settings-$stamp.tar.gz" --ignore-failed-read \
             settings.yaml instances catalogs 2>/dev/null); then
         chmod 600 "$BACKUPS/settings-$stamp.tar.gz"
         echo "$BACKUPS/settings-$stamp.tar.gz" >"$STATE_DIR/last-backup"
@@ -729,7 +1020,9 @@ recover() {
         how="a rebuild of the old code"
     fi
     backup=$(cat "$STATE_DIR/last-backup" 2>/dev/null || true)
-    if [ -n "$how" ] && [ -n "$old" ] && [ -n "$backup" ] && [ -f "$backup" ]; then
+    # Only when the new version ran (it failed at "start"): after a failed build the old container
+    # kept running, so nothing was migrated and changes made meanwhile in the dashboard must stay.
+    if [ "$failed_step" = start ] && [ -n "$how" ] && [ -n "$old" ] && [ -n "$backup" ] && [ -f "$backup" ]; then
         restore_settings "$backup" || warn "could not restore the settings from $backup"
     fi
     BEHIND=$(g rev-list --count "HEAD..${UPSTREAM:-HEAD}" 2>/dev/null || echo 0)
@@ -786,7 +1079,9 @@ rebuild() {   # rebuild OLD_COMMIT: rebuild and restart GPU Shepherd, then wait 
     mount_mnt
     # Before the rebuild, so that if it ever has to reload systemd, the new container isn't the one
     # that loses its GPUs.
+    refresh_update_units
     unlock_service
+    nvdriver_service
     say "Rebuilding and restarting GPU Shepherd (your instances keep running)"
     # A failed build leaves the old container running; a new one that doesn't answer is replaced
     # by the old one again. Either way the clone goes back to the old code too.
@@ -903,6 +1198,11 @@ if [ -n "$SWITCH_TO" ] && [ "$SWITCH_TO" != "$BRANCH" ]; then
     case "$SWITCH_TO" in -*|*..*|*//*|*.lock|*@\{*) fail "'$SWITCH_TO' is not a usable branch name" ;; esac
     g show-ref --verify --quiet "refs/remotes/$REMOTE/$SWITCH_TO" || fail "there is no branch '$SWITCH_TO' on '$REMOTE'"
     [ -z "$LOCAL_CHANGES" ] || fail "you changed files in $HERE, so the branch was not switched. Run  sudo ./update.sh --stash  first, or undo them."
+    if [ "$CHECK" -eq 0 ]; then        # ask before the clone is touched, so "no" really changes nothing
+        echo
+        ask_yes "Switch from $BRANCH to $SWITCH_TO and rebuild GPU Shepherd?" || { echo "Nothing was changed."; exit 2; }
+        ASKED=1
+    fi
     say "Switching from $BRANCH to $SWITCH_TO"
     save_recovery
     write_status updating "Switching to branch $SWITCH_TO" download
@@ -968,8 +1268,10 @@ if [ -n "$LOCAL_CHANGES" ]; then
     fi
 fi
 
-echo
-ask_yes "Update now and rebuild GPU Shepherd?" || { echo "Nothing was changed."; exit 2; }
+if [ "$ASKED" -eq 0 ]; then
+    echo
+    ask_yes "Update now and rebuild GPU Shepherd?" || { echo "Nothing was changed."; exit 2; }
+fi
 
 if [ -n "$LOCAL_CHANGES" ]; then
     say "Setting your changes aside"
@@ -1005,4 +1307,4 @@ if ! bash -n "$HERE/update.sh" 2>/dev/null || ! grep -q -- '--finish)' "$HERE/up
 fi
 next=(--finish "$OLD")
 [ "$QUIET" -eq 0 ] || next+=(--quiet)
-exec "$HERE/update.sh" "${next[@]}"
+exec bash "$HERE/update.sh" "${next[@]}"    # through bash: works without the file's exec bit

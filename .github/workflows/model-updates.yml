@@ -1,0 +1,67 @@
+# Every two weeks (the 1st and 15th of the month), looks on Hugging Face for newer versions of the
+# suggested models (scripts/model_updates.py: Qwen3.6 35B-A3B -> Qwen4 35B-A3B and the like) and,
+# when it finds some, opens a pull request into testing that updates gpushepherd/suggested_models.json.
+# Nothing changes until someone reviews and merges it; installs then fetch the new list from the
+# branch they follow within a day (suggested_list.py): testing at once, main once it is promoted.
+#
+# The branch is pushed and the pull request opened with the RELEASE_TOKEN secret when there is one
+# (it needs Contents and Pull requests: read and write), so the tests run on it; with GITHUB_TOKEN
+# they don't start on their own (close and reopen the pull request to start them), and "Allow GitHub
+# Actions to create and approve pull requests" must be on in Settings > Actions > General.
+name: Suggested model updates
+
+on:
+  schedule:
+    - cron: "17 9 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write          # push the update branch
+  pull-requests: write     # open or refresh its pull request
+
+concurrency:
+  group: model-updates
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository_owner == 'TechFreak94' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: automation/suggested-models
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: testing
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install --require-hashes -r requirements.txt && pip install --no-deps -e .
+
+      - name: Look for newer versions
+        run: python3 scripts/model_updates.py --summary "$RUNNER_TEMP/summary.md"
+
+      - name: Open or refresh the pull request
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          if git diff --quiet -- gpushepherd/suggested_models.json; then
+            echo "No newer versions."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -am "Suggested models: newer versions from Hugging Face"
+          # the branch belongs to this workflow: each run replaces it with a fresh proposal off testing
+          git push --force origin "$BRANCH"
+          owner="${GITHUB_REPOSITORY%%/*}"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$owner:$BRANCH&state=open" --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$open" -F body=@"$RUNNER_TEMP/summary.md" > /dev/null
+            echo "Refreshed #$open"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f base=testing -f head="$BRANCH" \
+              -f title="Suggested models: newer versions" -F body=@"$RUNNER_TEMP/summary.md" --jq '.html_url'
+          fi

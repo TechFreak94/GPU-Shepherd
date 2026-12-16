@@ -2,6 +2,15 @@
 (function () {
   "use strict";
   const modal = () => document.getElementById("modal");
+  // A notice arrives as ?msg=... after a form redirect. Show it once, then take it out of the address
+  // bar, so a refresh (or a copied link) doesn't bring back a notice about something already dealt with.
+  try {
+    const here = new URL(window.location.href);
+    if (here.searchParams.has("msg")) {
+      here.searchParams.delete("msg");
+      window.history.replaceState(window.history.state, "", here.pathname + here.search + here.hash);
+    }
+  } catch (e) { /* an old browser: the notice just stays in the address */ }
   // the update progress keeps asking while GPU Shepherd restarts: don't report each failed try
   // (registered before the toast below, so it can stop it)
   document.addEventListener("htmx:sendError", (e) => {
@@ -26,6 +35,13 @@
   document.addEventListener("open-modal", openModal);
   document.addEventListener("close-modal", closeModal);
   document.addEventListener("htmx:afterSwap", (e) => { if (e.detail.target.id === "modal-body") openModal(); });
+  // the folder picker's drive list polls: once the dialog is closed it goes, so the polling stops
+  // ("close" doesn't bubble, hence the capture)
+  document.addEventListener("close", (e) => {
+    if (e.target.id !== "modal") return;
+    const pd = document.getElementById("pick-drives");
+    if (pd) pd.remove();
+  }, true);
   document.addEventListener("htmx:responseError", (e) => toast("Request failed (HTTP " + e.detail.xhr.status + ")", "error"));
   document.addEventListener("htmx:sendError", () => toast("GPU Shepherd is not reachable", "error"));
   // A tab nobody is looking at doesn't keep asking the server every few seconds: its timed
@@ -98,6 +114,14 @@
   document.addEventListener("click", (e) => {
     const t = e.target;
     if (t.closest("[data-close-modal]")) { closeModal(); return; }
+    const copy = t.closest("[data-copy]");
+    if (copy) {
+      e.preventDefault();
+      if (!navigator.clipboard) { toast("Copying needs a secure (https) page: select the text and copy it", "error"); return; }
+      navigator.clipboard.writeText(copy.dataset.copy).then(() => toast("Copied"),
+        () => toast("Could not copy: select the text and copy it", "error"));
+      return;
+    }
     const pick = t.closest("[data-pick-file]");
     if (pick) {
       e.preventDefault();
@@ -153,7 +177,7 @@
   });
 
   // show only the fields that fit the chosen GPU mode, busy check and model server
-  const toggles = { gpu_mode: "gpuMode", drain_check: "drainCheck", server: "server" };
+  const toggles = { gpu_mode: "gpuMode", gpu_vendor: "gpuVendor", drain_check: "drainCheck", server: "server" };
   function sync() {
     Object.entries(toggles).forEach(([name, key]) => {
       const sel = document.querySelector("[name=" + name + "]");

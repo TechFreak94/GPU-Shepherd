@@ -3,6 +3,24 @@
 <span class="has-tip" data-tip="{{ key }}"><button type="button" class="tip-btn info" aria-label="About {{ label }}" aria-describedby="tip-{{ key }}" aria-expanded="false">i</button><span class="tip" role="tooltip" id="tip-{{ key }}">{{ caller() }}</span></span>
 {%- endmacro %}
 {% include "partials/update_banner.html" %}
+{% if driver and driver.restart_needed %}
+<div class="notice error"><div><strong>Restart needed:</strong> the NVIDIA driver on this machine was updated to {{ driver.installed }},
+  but {{ driver.loaded }} is still loaded, so GPU apps can't start (driver/library version mismatch) until the machine restarts.
+  Apps that are running keep running.</div>
+  <button class="small" hx-get="/ui/power" hx-target="#modal-body" title="Restart the machine to load the new driver">Restart…</button>
+</div>
+{% elif os_reboot %}
+<div class="notice update"><div><strong>Restart needed</strong>
+  <span class="muted small">to finish installing system updates. Apps keep running until then.</span></div>
+  <button class="small" hx-get="/ui/power" hx-target="#modal-body" title="Restart the machine">Restart…</button>
+</div>
+{% elif driver and driver.waiting %}
+<div class="notice update"><div><strong>NVIDIA driver update waiting</strong>
+  <span class="muted small">({{ driver.waiting|length }} package{{ "s" if driver.waiting|length != 1 }}). Automatic updates leave the driver alone,
+  because it only works after a restart. When GPU apps can stop, install it in <a href="/settings#os-updates">Settings &gt; System updates</a>
+  (or run <span class="mono">sudo apt upgrade</span> on the server), then restart it.</span></div>
+</div>
+{% endif %}
 {% if app_updates %}
 <div class="notice update"><div><strong>{{ app_updates }} app update{{ "s" if app_updates != 1 }}:</strong>
   <span class="muted small">apps you installed earlier can take settings added to them since, such as chatting with your documents</span></div>
@@ -85,7 +103,8 @@
   <div class="card stat">
     <div class="row"><strong>{{ g.label }}</strong><span class="figure">{{ g.mem_pct }}%</span></div>
     <div class="small muted">{{ g.name }}{% if row.unlock %}{% set x = row.unlock %}
-      <span class="tag {{ 'accent' if x.unlocked else 'warn' }}" title="{% if x.unlocked %}Full-speed FP16/BF16 tensor math (gpu-unlock).{% endif %}{% if x.reboot_needed %} Changes at the next reboot.{% endif %} Settings &gt; Experimental">{{ x.badge }}</span>{% endif %}</div>
+      <span class="tag {{ 'accent' if x.unlocked else 'warn' }}" title="{% if x.unlocked %}Full-speed FP16/BF16 tensor math (gpu-unlock).{% endif %}{% if x.reboot_needed %} Changes at the next reboot.{% endif %} Settings &gt; Experimental">{{ x.badge }}</span>{% endif %}{% if row.nvdriver %}
+      <span class="tag {{ 'warn' if 'reboot' in row.nvdriver else 'accent' }}" title="Community driver (nvdriver){% if 'reboot' in row.nvdriver %}: changes at the next reboot{% endif %}. Settings &gt; Experimental">{{ row.nvdriver }}</span>{% endif %}</div>
     <div class="meter" role="img" aria-label="{{ g.mem_pct }}% video memory used"><i class="{{ level(g.mem_pct) }}" style="width: {{ g.mem_pct }}%"></i></div>
     <div class="small muted">VRAM {{ "%.1f"|format(g.mem_used / 1024) }} of {{ "%.1f"|format(g.mem_total / 1024) }} GB · {{ g.util|int }}% busy</div>
     <ul class="usage" aria-label="Instances on {{ g.label }}">
@@ -126,7 +145,7 @@
       <div class="fact">
         <dt>GPU {% call info(i.id ~ "-gpu", "GPU") -%}
           {% if c.running and c.assigned %}<span class="tl"><strong>{{ c.assigned|map(attribute="name")|unique|join(", ") }}</strong>{% if c.vram_total %}: {{ "%.1f"|format(c.vram_used / 1024) }} GB of video memory in use{% endif %}</span>{% endif %}
-          <span class="tl">{% if g.mode == "fixed" %}Always uses {{ gpu_text(g.gpus) }}.
+          <span class="tl">{% if g.mode == "fixed" %}Always uses {{ gpu_text(g.gpus) }}{% if g.vendor == "mixed" and g.primary is not none %}; {{ gpu_label(g.primary) }} is the main one{% endif %}.
             {%- elif g.mode == "elastic" %}Uses {% if g.vendor == "amd" %}AMD GPUs: {% endif %}{% if not g.max_gpus %}{{ g.min_gpus }} or more GPUs{% elif g.max_gpus == g.min_gpus %}exactly {{ g.min_gpus }} GPU{{ "s" if g.min_gpus > 1 }}{% else %}{{ g.min_gpus }} to {{ g.max_gpus }} GPUs{% endif %}{% if g.max_gpus != g.min_gpus %}, and gives extra ones up when another instance needs them{% endif %}.
             {%- else %}Does not use a GPU.{% endif %}
             {%- if g.vram_gb %} Shares its GPU with other apps that have a video memory budget: it may use up to {{ "%g"|format(g.vram_gb) }} GB.{% endif %}
@@ -229,7 +248,7 @@
 {% else %}
   <div class="card empty">
     <h2>No instances yet</h2>
-    <p class="muted">Install a Llama Swap server, a chat or agent app (Open WebUI, Hermes Agent) or ComfyUI from the App Center.</p>
+    <p class="muted">Install a model server (CUDA-Swap or another), a chat or agent app (Open WebUI, Hermes Agent) or ComfyUI from the App Center.</p>
     <div class="btns" style="justify-content:center"><a class="btn primary" href="/apps">Open the App Center</a></div>
   </div>
 {% endfor %}

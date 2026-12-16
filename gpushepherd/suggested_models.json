@@ -1,0 +1,450 @@
+{
+ "schema": 1,
+ "updated": "2026-12-10T00:00:00Z",
+ "about": "GPU Shepherd's suggested models. Installs fetch this file from the branch they follow about once a day (suggested_list.py); scripts/model_updates.py proposes newer versions of each model's family ('follow').",
+ "models": [
+  {
+   "key": "qwen3.5-9b",
+   "name": "Qwen3.5 9B",
+   "repo": "unsloth/Qwen3.5-9B-GGUF",
+   "blurb": "All-round chat that reads images and calls tools; 256K context. Fits one 8 GB GPU.",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-9B",
+   "files": [
+    {
+     "path": "Qwen3.5-9B-UD-Q4_K_XL.gguf",
+     "gb": 5.97
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.92
+   },
+   "sampling": "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0 --presence-penalty 1.5",
+   "thinking": "off"
+  },
+  {
+   "key": "gemma-4-e4b",
+   "name": "Gemma 4 E4B",
+   "repo": "unsloth/gemma-4-E4B-it-GGUF",
+   "blurb": "Light, quick chat from Google that reads images and audio. Fits one 8 GB GPU with room for context.",
+   "uses": [
+    "chat"
+   ],
+   "license": "Apache-2.0",
+   "follow": "gemma-{v}-E4B-it",
+   "files": [
+    {
+     "path": "gemma-4-E4B-it-UD-Q4_K_XL.gguf",
+     "gb": 5.13
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.99
+   },
+   "draft": {
+    "path": "mtp-gemma-4-E4B-it.gguf",
+    "gb": 0.1
+   },
+   "mtp": 2,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 64",
+   "thinking": "off"
+  },
+  {
+   "key": "gemma-4-12b",
+   "name": "Gemma 4 12B",
+   "repo": "unsloth/gemma-4-12b-it-GGUF",
+   "blurb": "Stronger Gemma chat with images and audio; 256K context. For a 12 GB GPU or two 8 GB GPUs.",
+   "uses": [
+    "chat"
+   ],
+   "license": "Apache-2.0",
+   "follow": "gemma-{v}-12b-it",
+   "files": [
+    {
+     "path": "gemma-4-12b-it-UD-Q4_K_XL.gguf",
+     "gb": 7.37
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.18
+   },
+   "draft": {
+    "path": "mtp-gemma-4-12b-it.gguf",
+    "gb": 0.47
+   },
+   "mtp": 2,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 64",
+   "thinking": "off"
+  },
+  {
+   "key": "qwen3-coder-30b-a3b",
+   "name": "Qwen3 Coder 30B-A3B",
+   "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+   "blurb": "Coding model for agents and editors. A mixture of experts: on one 8 GB GPU its experts sit in about 13 GB of RAM and it still answers at reading speed.",
+   "uses": [
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-Coder-30B-A3B-Instruct",
+   "files": [
+    {
+     "path": "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf",
+     "gb": 17.67
+    }
+   ],
+   "moe": true,
+   "layers": 48,
+   "sampling": "--temp 0.7 --top-p 0.8 --top-k 20 --repeat-penalty 1.05",
+   "ctx_size": 65536
+  },
+  {
+   "key": "deepseek-r1-0528-qwen3-8b",
+   "name": "DeepSeek R1 0528 Qwen3 8B",
+   "repo": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF",
+   "blurb": "DeepSeek R1's reasoning in a small Qwen3 model: thinks before it answers, good for tricky code and maths, slower for agents. Fits one 8 GB GPU. (DeepSeek's own V4 models are far too big for one machine.)",
+   "uses": [
+    "coder",
+    "chat"
+   ],
+   "license": "MIT",
+   "files": [
+    {
+     "path": "DeepSeek-R1-0528-Qwen3-8B-UD-Q4_K_XL.gguf",
+     "gb": 5.12
+    }
+   ],
+   "sampling": "--temp 0.6 --top-p 0.95"
+  },
+  {
+   "key": "devstral-small-2-24b",
+   "name": "Devstral Small 2 24B",
+   "repo": "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
+   "blurb": "Mistral's coding agent model, made for tools like OpenCode: edits across a codebase, runs commands, reads screenshots; 256K context. Needs two 8 GB GPUs or one 16 GB GPU.",
+   "uses": [
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Devstral-Small-{v}-24B-Instruct*",
+   "files": [
+    {
+     "path": "Devstral-Small-2-24B-Instruct-2512-IQ4_XS.gguf",
+     "gb": 12.78
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.88
+   },
+   "layers": 40,
+   "sampling": "--temp 0.15",
+   "ctx_size": 65536
+  },
+  {
+   "key": "qwen3.8-27b",
+   "name": "Qwen3.8 27B",
+   "repo": "unsloth/Qwen3.8-27B-GGUF",
+   "blurb": "Newest dense Qwen (August 2026): the best answers here for chat and coding, with images. Needs two 8 GB GPUs or one 16 GB GPU; slower than the A3B models.",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-27B",
+   "files": [
+    {
+     "path": "Qwen3.8-27B-UD-Q3_K_XL.gguf",
+     "gb": 13.15
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.93
+   },
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0"
+  },
+  {
+   "key": "muse-glimmer-30b",
+   "name": "Muse Glimmer 30B",
+   "repo": "unsloth/Muse-Glimmer-30B-GGUF",
+   "blurb": "Dense agent and coding model that reads images (screenshots, charts); 128K context. Needs two 8 GB GPUs or one 16 GB GPU (a 3-bit build, so it fits whole: about 30 tokens/s on two RTX 3070s).",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "path": "Muse-Glimmer-30B-UD-IQ3_XXS.gguf",
+     "gb": 13.13
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-Muse-Glimmer-30B-Q8_0.gguf",
+    "gb": 2.05
+   },
+   "layers": 52,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 64"
+  },
+  {
+   "key": "qwen3.6-35b-a3b",
+   "name": "Qwen3.6 35B-A3B",
+   "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+   "blurb": "Fast mixture-of-experts chat and coding with images. Fits two 8 GB GPUs, or one GPU with its experts in RAM.",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-35B-A3B",
+   "files": [
+    {
+     "path": "Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf",
+     "gb": 16.85
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.9
+   },
+   "moe": true,
+   "layers": 40,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0"
+  },
+  {
+   "key": "qwen3-coder-next",
+   "name": "Qwen3 Coder Next 80B-A3B",
+   "repo": "unsloth/Qwen3-Coder-Next-GGUF",
+   "blurb": "The strongest coding model here, for long agent sessions. Its experts live in system RAM: needs about 40 GB of free RAM beside two 8 GB GPUs (64 GB machines).",
+   "uses": [
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-Coder-Next",
+   "files": [
+    {
+     "path": "Qwen3-Coder-Next-UD-Q4_K_XL.gguf",
+     "gb": 49.61
+    }
+   ],
+   "moe": true,
+   "layers": 48,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 40 --min-p 0.01",
+   "ctx_size": 65536
+  },
+  {
+   "key": "qwen3.5-122b-a10b",
+   "name": "Qwen3.5 122B-A10B",
+   "repo": "unsloth/Qwen3.5-122B-A10B-GGUF",
+   "blurb": "Qwen's big mixture of experts for chat and long coding sessions, with images. Its experts live in system RAM: needs about 35 GB of free RAM beside two 8 GB GPUs (64 GB machines).",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-122B-A10B",
+   "files": [
+    {
+     "path": "Qwen3.5-122B-A10B-UD-IQ3_XXS.gguf",
+     "gb": 44.75
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.91
+   },
+   "moe": true,
+   "layers": 48,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0",
+   "ctx_size": 65536
+  },
+  {
+   "key": "ornith-1.5-122b",
+   "name": "Ornith 1.5 122B",
+   "repo": "unsloth/Ornith-1.5-122B-GGUF",
+   "blurb": "A reasoning model built on Qwen3.5 122B for terminal coding agents (OpenCode, Hermes): long, hard tasks with tools, and it reads images. Mixture of experts, so it stays quick with its experts in about 40 GB of RAM beside two 8 GB GPUs (64 GB machines; a 3-bit build).",
+   "uses": [
+    "coder",
+    "chat"
+   ],
+   "license": "MIT",
+   "follow": "Ornith-{v}-122B",
+   "files": [
+    {
+     "path": "Ornith-1.5-122B-UD-IQ3_XXS.gguf",
+     "gb": 49.52
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.91
+   },
+   "moe": true,
+   "layers": 48,
+   "sampling": "--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0",
+   "ctx_size": 65536
+  },
+  {
+   "key": "devstral-2-123b",
+   "name": "Devstral 2 123B (4-bit)",
+   "repo": "unsloth/Devstral-2-123B-Instruct-2512-GGUF",
+   "blurb": "Mistral's big coding agent model: careful multi-file changes, 256K context. It is dense, so on 8 GB GPUs most of it runs from about 55 GB of RAM and answers slowly, a few words a second: best for jobs you leave running. Free for companies under Mistral's revenue limit (Modified MIT).",
+   "uses": [
+    "coder"
+   ],
+   "license": "Modified MIT",
+   "follow": "Devstral-{v}-123B-Instruct*",
+   "files": [
+    {
+     "path": "IQ4_XS/Devstral-2-123B-Instruct-2512-IQ4_XS-00001-of-00002.gguf",
+     "gb": 49.98
+    },
+    {
+     "path": "IQ4_XS/Devstral-2-123B-Instruct-2512-IQ4_XS-00002-of-00002.gguf",
+     "gb": 17.15
+    }
+   ],
+   "layers": 88,
+   "sampling": "--temp 0.15",
+   "ctx_size": 65536,
+   "slow_ok": true
+  },
+  {
+   "key": "devstral-2-123b-iq3",
+   "name": "Devstral 2 123B (3-bit)",
+   "repo": "unsloth/Devstral-2-123B-Instruct-2512-GGUF",
+   "blurb": "Mistral's big coding agent model: careful multi-file changes, 256K context. It is dense, so on 8 GB GPUs most of it runs from about 38 GB of RAM: a little quicker and lighter than the 4-bit build, a little less accurate, still a few words a second: best for jobs you leave running. Free for companies under Mistral's revenue limit (Modified MIT).",
+   "uses": [
+    "coder"
+   ],
+   "license": "Modified MIT",
+   "follow": "Devstral-{v}-123B-Instruct*",
+   "files": [
+    {
+     "path": "Devstral-2-123B-Instruct-2512-UD-IQ3_XXS.gguf",
+     "gb": 48.96
+    }
+   ],
+   "layers": 88,
+   "sampling": "--temp 0.15",
+   "ctx_size": 65536,
+   "slow_ok": true
+  },
+  {
+   "key": "gpt-oss-120b",
+   "name": "gpt-oss 120B",
+   "repo": "unsloth/gpt-oss-120b-GGUF",
+   "blurb": "OpenAI's open-weight reasoning model: strong at coding, tools and long agent sessions. Its experts live in system RAM: about 55 GB of free RAM beside two 8 GB GPUs (96 GB+ machines).",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "path": "gpt-oss-120b-F16.gguf",
+     "gb": 65.37
+    }
+   ],
+   "moe": true,
+   "layers": 36,
+   "sampling": "--temp 1.0 --top-p 1.0",
+   "ctx_size": 65536
+  },
+  {
+   "key": "minimax-m2.7",
+   "name": "MiniMax M2.7 229B-A10B",
+   "repo": "unsloth/MiniMax-M2.7-GGUF",
+   "blurb": "One of the strongest open models for agentic coding (OpenCode, Hermes): plans, edits and fixes bugs across a codebase. A 3-bit build whose experts need about 70 GB of free RAM (128 GB machines).",
+   "uses": [
+    "coder",
+    "chat"
+   ],
+   "license": "Modified MIT",
+   "follow": "MiniMax-M{v}",
+   "files": [
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00001-of-00003.gguf",
+     "gb": 0.01
+    },
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00002-of-00003.gguf",
+     "gb": 49.98
+    },
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00003-of-00003.gguf",
+     "gb": 30.12
+    }
+   ],
+   "moe": true,
+   "layers": 62,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 40",
+   "ctx_size": 65536
+  },
+  {
+   "key": "nemotron-3.5-super-120b",
+   "name": "Nemotron 3.5 Super VL 120B-A12B",
+   "repo": "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+   "blurb": "NVIDIA's agent model that reads images and video, with a very long context. Its experts need about 75 GB of free RAM (128 GB machines).",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "OpenMDW-1.1",
+   "follow": "NVIDIA-Nemotron-{v}-Super-VL-120B-A12B",
+   "files": [
+    {
+     "path": "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00001-of-00003.gguf",
+     "gb": 0.01
+    },
+    {
+     "path": "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00002-of-00003.gguf",
+     "gb": 49.85
+    },
+    {
+     "path": "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00003-of-00003.gguf",
+     "gb": 37.05
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-BF16.gguf",
+    "gb": 1.73
+   },
+   "moe": true,
+   "layers": 79,
+   "sampling": "--temp 1.0 --top-p 0.95",
+   "ctx_size": 65536
+  },
+  {
+   "key": "qwen3-embedding-0.6b",
+   "name": "Qwen3 Embedding 0.6B",
+   "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+   "blurb": "Turns documents into vectors for chat-with-your-files (RAG) in Open WebUI, AnythingLLM and LibreChat. Runs on the CPU and stays loaded, so it never swaps the chat model out.",
+   "uses": [
+    "embed"
+   ],
+   "license": "Apache-2.0",
+   "follow": "Qwen{v}-Embedding-0.6B",
+   "files": [
+    {
+     "path": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+     "gb": 0.64
+    }
+   ],
+   "ctx_size": 8192,
+   "kv_cache": "f16",
+   "role": "embed",
+   "keep_loaded": true,
+   "preload": true,
+   "gpu_layers": 0,
+   "extra_args": "--pooling last --ubatch-size 8192"
+  }
+ ],
+ "retired": []
+}

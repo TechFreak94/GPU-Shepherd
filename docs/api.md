@@ -9,7 +9,7 @@ give the same messages.
 - [Conventions](#conventions)
 - [State](#state), [Instances](#instances), [Priority](#priority), [Changes (jobs)](#changes-jobs),
   [App Center](#app-center), [Model servers](#model-servers), [Settings](#settings),
-  [Storage and trash](#storage-and-trash), [App updates](#app-updates), [Tensor unlock](#tensor-unlock),
+  [Storage and trash](#storage-and-trash), [App updates](#app-updates), [Tensor unlock](#tensor-unlock), [Community NVIDIA driver](#community-nvidia-driver),
   [Updates](#updates)
 - [AI agents (MCP)](#ai-agents-mcp)
 - [Examples](#examples)
@@ -23,7 +23,7 @@ Authorization: Bearer gs-...
 ```
 
 The token is made on the first start and kept in the `api-token` file in the data folder (mode
-600). Find it under **Settings › Automation**, or with
+600). Find it under **Settings › Automation** (press *Show*), or with
 `sudo docker exec gpu-shepherd gpu-shepherd token`. *Make a new token* there (or `token --new`)
 replaces it; the old one stops working at once.
 
@@ -46,7 +46,7 @@ always need the token, so another web page can't make your browser change anythi
 
 | Request | Answer |
 |---|---|
-| `GET /api/v1/state` | Version, GPUs (memory in MiB, utilisation, `users`), host CPU and RAM, each instance's `running`, `gpus` and GPU `policy`, the running change (`job`) and what it waits for (`waiting_for`), files that couldn't be read (`problems`). `GET /api/state` answers the same (the older address). |
+| `GET /api/v1/state` | Version, GPUs (memory in MiB, utilisation, `users`), host CPU and RAM, each instance's `running`, `gpus` and GPU `policy`, the NVIDIA driver (`nvidia_driver`: `loaded` and `installed` versions, `restart_needed`, `auto_updates_held`, `updates_waiting`), the running change (`job`) and what it waits for (`waiting_for`), files that couldn't be read (`problems`). `GET /api/state` answers the same (the older address). |
 
 ## Instances
 
@@ -97,7 +97,7 @@ GPU Shepherd makes one change at a time. Each start, stop, restart, delete and a
 |---|---|
 | `GET /api/v1/apps` | The apps: `key`, `title`, `group`, `blurb`, `needs`, `needs_llm_server`, `installed` (instance IDs), `also_installs` (helpers it comes with, e.g. LibreChat's database), `after_install` (the step left to do in the app itself), `experimental` (why it is marked Experimental, or empty), `license` and `docs` (its project page). |
 | `GET /api/v1/apps/{key}` | One app, the `answers` its install form starts with, and the `choices` for `gpu`, `offload`, `server`, `comfyui`, `speech` and the model files. |
-| `POST /api/v1/apps/{key}/install` | Install it (`201`). The body holds only the answers that differ from the defaults, e.g. `{"gpu": "pin:1", "port": 8189}` or `{"chat_file": "Qwen3-8B-Q4_K_M.gguf"}`. For apps that use a model server, `"server": "new"` installs a Llama Swap server with it. Answers `instance`, `models`, `llm_server` (the one installed with it), `companions` (helper instances installed with it) and `downloads` (suggested models it started downloading). |
+| `POST /api/v1/apps/{key}/install` | Install it (`201`). The body holds only the answers that differ from the defaults, e.g. `{"gpu": "pin:1", "port": 8189}` or `{"chat_file": "Qwen3-8B-Q4_K_M.gguf"}`. For apps that use a model server, `"server": "new"` installs a CUDA-Swap server with it. Answers `instance`, `models`, `llm_server` (the one installed with it), `companions` (helper instances installed with it) and `downloads` (suggested models it started downloading). |
 | `POST /api/v1/apps/{key}/instance` | The instance an install would make, without saving it (*Manual*): change it and `PUT` it. |
 
 The answers are the install form's fields: `name`, `id`, `port`, `gpu` (`one`, `all`, `up:N` (at most N),
@@ -113,7 +113,7 @@ For instances of kind `llama-swap`.
 
 | Request | What it does |
 |---|---|
-| `GET /api/v1/instances/{id}/models` | `models`, `auto_aliases`, `settings` (`threads`, `llama_server`, `health_timeout`, `api_key`), `loaded` (model → state), `loading`, and the .gguf `files` it can see. |
+| `GET /api/v1/instances/{id}/models` | `models`, `auto_aliases`, `settings` (`threads`, `llama_server`, `health_timeout`, `fit_gpus`, `auto_tune`, `api_key`), `loaded` (model → state), `loading`, and the .gguf `files` it can see. |
 | `PUT /api/v1/instances/{id}/models/{model}` | Add (`201`) or replace (`200`) a model. The body is the model as in the catalogue (`file` is required); a different `id` in the body renames it, and auto tags follow. |
 | `DELETE /api/v1/instances/{id}/models/{model}` | Remove it (`409` while an auto tag points at it). `?files=true` also deletes its files from disk (`409` while it is loaded; files another model uses are kept). |
 | `GET /api/v1/instances/{id}/suggestions` | The [suggested models](advanced.md#suggested-models), best fit first: `key`, `name`, `uses`, `fits` and `fit` (how it fits this machine), `state` (`ready`, `downloading`, `starting`, `failed`, `missing`), `status`, `pct`, `in_catalog`, and its `files` with their URLs. |
@@ -137,6 +137,8 @@ For instances of kind `llama-swap`.
 | `PATCH /api/v1/settings` | Change `bind_address`, `network`, `trash_days`, `image_check_hours` and/or `hf_suggestions` (suggest models trending on Hugging Face) (the others are YAML only). |
 | `POST /api/v1/settings/password` | `{"current": "...", "new": "..."}` (10+ characters). |
 | `POST /api/v1/token` | Make a new API token and answer it as `token`; the one used for this request stops working. |
+| `POST /api/v1/agent-token` | Make a token for an AI agent and answer it as `token` (shown once; only its hash is kept). It works only for the MCP server at `/api/v1/mcp`; an earlier one stops working. |
+| `DELETE /api/v1/agent-token` | Remove the agent token. |
 
 The theme is not here: it is saved per browser.
 
@@ -195,10 +197,20 @@ dashboard updates (`service` below). Every change applies at the next reboot.
 
 | Request | What it does |
 |---|---|
-| `GET /api/v1/gpu-unlock` | `installed`, `installed_version`, `version` (the one that gets installed), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker` (why it can't be installed here), `reboot_needed`, `checked_at`, `command` (to run on the host) and the `cards`: `pci`, `name`, `family`, `tier` (`stable` or `experimental`), `supported`, `unlocked` (now), `next_boot`, `note`. |
+| `GET /api/v1/gpu-unlock` | `installed`, `installed_version`, `version` (the one that gets installed), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker` (why it can't be installed here), `conflict` (the community driver is in use), `reboot_needed`, `checked_at`, `command` (to run on the host) and the `cards`: `pci`, `name`, `family`, `tier` (`stable` or `experimental`), `supported`, `unlocked` (now), `next_boot`, `note`. |
 | `POST /api/v1/gpu-unlock/check` | List this machine's cards and which ones are supported. Changes nothing (`202`). |
 | `POST /api/v1/gpu-unlock/install`, `.../uninstall` | Build and install gpu-unlock (no card is unlocked yet), or turn it off and remove it (`202`). |
 | `POST /api/v1/gpu-unlock/set` | `{"cards": ["0000:01:00.0"]}`: unlock these cards from the next boot; `[]` unlocks none (`202`). |
+
+## Community NVIDIA driver
+
+Experimental; see [Community NVIDIA driver](advanced.md#community-nvidia-driver). Same host service and
+reboot rule as tensor unlock. Not part of the MCP server.
+
+| Request | What it does |
+|---|---|
+| `GET /api/v1/nvdriver` | `installed`, `built` (for the running kernel), `built_kernel`, `kernel`, `version` (the one that gets installed), `nvidia_needed` and `nvidia_version` (NVIDIA's driver it needs, and the one this machine has), `state` (`off`, `armed`, `trying`, `on`), `note`, `run` and `message` (the last action), `busy`, `service`, `blocker`, `conflict` (the tensor unlock is on), `nvidia_loaded`, `driver_ok`, `driver_blocker`, `driver_replaced`, `now` (this boot uses it), `next_boot`, `loaded`, `reboot_needed`, `checked_at`, `command` and the `cards`: `pci`, `name`, `driver` (`nvidia`, `nvidia_rs` or empty). |
+| `POST /api/v1/nvdriver/{action}` | `check` (changes nothing), `driver` (replace NVIDIA's driver with `nvidia_needed`), `install` (build it; not used yet), `on` (use it from the next boot), `off` (NVIDIA's driver from the next boot) or `uninstall` (`202`). |
 
 ## Updates
 
@@ -213,6 +225,8 @@ buttons (see [Updating from the dashboard](cli.md#updating-from-the-dashboard)).
 | `POST /api/v1/updates/branch` | `{"branch": "feature-x"}`: follow that branch (one listed in `branches` of `GET /api/v1/updates`) and rebuild (`202`). |
 | `GET /api/v1/updates/log` | The log of the last check or update. |
 | `POST /api/v1/updates/credentials` | `{"user": "...", "token": "github_pat_..."}` to save a GitHub token for a private repository, or `{"clear": true}`. |
+| `GET /api/v1/os-updates` | The server's waiting system updates as the host last reported them: `supported`, `manager`, `distro`, `waiting`, `installable`, `held`, `security`, `packages` (`name`, `version`, `old`, `security`, `kind`, `held`), `restart_needed`, `restart_packages`, `auto_security`, `driver_hold`, `busy`, `run`, `message`, `checked_at`, `lists_at`, `service`, `command` (to run on the host when `service` is off). |
+| `POST /api/v1/os-updates/{action}` | `refresh`, `check` (ask the mirrors), `install` (all but the held NVIDIA driver and kernel) or `install-all` (`202`). Needs dashboard updates; apt only. |
 | `GET /api/v1/tailscale` | Tailscale on the host: `installed`, `state` (`Running`, `NeedsLogin`, `Stopped`...), `connected`, `name`, `ips`, `tailnet`, `https`, `https_available`, `login_url` (while logging in), `dashboard_urls`, `busy`, `run`, `message`, `service`, `wsl`. |
 | `POST /api/v1/tailscale/{action}` | `refresh`, `install`, `up` (log in or connect), `down`, `https-on`, `https-off` or `logout` (`202`). Needs dashboard updates; the host does the work. |
 | `GET /api/v1/power` | What is running (`running`) and whether the host can restart or shut down (`host`, else `hint` says why). |
@@ -222,12 +236,13 @@ buttons (see [Updating from the dashboard](cli.md#updating-from-the-dashboard)).
 ## AI agents (MCP)
 
 `POST /api/v1/mcp` is an [MCP](https://modelcontextprotocol.io) server (Streamable HTTP, plain JSON
-answers) for AI agents such as Claude Code, OpenCode or Cursor. It needs the API token like any change.
+answers) for AI agents such as Claude Code, OpenCode or Cursor. It takes the API token, or an agent token
+(`POST /api/v1/agent-token`) that works nowhere else.
 Its tools are fixed calls to the endpoints above: reading state, instances, logs, jobs, apps, models,
 storage and updates; starting, stopping and restarting (a plan that affects other instances answers
 `needs_confirm` until the agent sends `confirm`); the priority order; installing apps; adding,
 loading and unloading models; and app, image and GPU Shepherd updates. Passwords, the token, power, remote access, tensor
-unlock, deleting and storage moves are left out. Setup, and the Claude Code plugin:
+unlock, the community NVIDIA driver, deleting and storage moves are left out. Setup, and the Claude Code plugin:
 [agent-plugin](../agent-plugin/README.md).
 
 ## Examples

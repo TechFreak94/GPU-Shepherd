@@ -42,8 +42,15 @@
         <select id="gpu_vendor" name="gpu_vendor">
           <option value="nvidia" {{ "selected" if (f.gpu_vendor or "nvidia") == "nvidia" }}>NVIDIA (CUDA)</option>
           <option value="amd" {{ "selected" if f.gpu_vendor == "amd" }}>AMD (Vulkan or ROCm)</option>
+          {% if f.kind == "llama-swap" or f.gpu_vendor == "mixed" %}<option value="mixed" {{ "selected" if f.gpu_vendor == "mixed" }}>NVIDIA + AMD together (Omni-Swap, on Vulkan)</option>{% endif %}
         </select>
-        <div class="hint">The app only ever gets GPUs of this kind. An AMD GPU comes with its /dev/dri render node, which Vulkan needs; ROCm images also need /dev/kfd under Advanced, Devices.</div></div>
+        <div class="hint">The app only ever gets GPUs of this kind.{% if f.kind == "llama-swap" or f.gpu_vendor == "mixed" %} With NVIDIA + AMD together it gets the GPUs ticked below, which need both kinds.{% endif %} An AMD GPU comes with its /dev/dri render node, which Vulkan needs; ROCm images also need /dev/kfd under Advanced, Devices.</div></div>
+      <div data-gpu-mode="fixed"><div data-gpu-vendor="mixed"><label for="primary_gpu">Main GPU</label>
+        <select id="primary_gpu" name="primary_gpu">
+          <option value="">First NVIDIA GPU</option>
+          {% for n, label in gpu_indices if n < 100 %}<option value="{{ n }}" {{ "selected" if f.primary_gpu|string == n|string }}>{{ label }}</option>{% endfor %}
+        </select>
+        <div class="hint">The NVIDIA GPU that keeps the model's layers and context. The other GPUs ticked below take the rest.</div></div></div>
       <div data-gpu-mode="fixed elastic"><label for="priority">Priority (0-100)</label>
         <input type="number" id="priority" name="priority" min="0" max="100" value="{{ f.priority }}">
         <div class="hint">When two apps want the same GPU, the higher number keeps it. If you start an app yourself, it always gets its GPUs. <a href="/priority">Set the order on the Priority page</a> instead of picking numbers.</div></div>

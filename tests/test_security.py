@@ -90,3 +90,90 @@ def test_instance_files_are_owner_only(stack):
     store.save_instance(store.instance("webui"))
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.with_suffix(".yaml.prev").stat().st_mode) == 0o600
+
+
+def test_gpu_shepherds_own_folders_are_owner_only(stack):
+    app, client, backend, data = stack
+    store = Store(data)
+    for sub in ("instances", "generated"):
+        (data / sub).chmod(0o755)
+    store.tighten()
+    for sub in ("instances", "generated"):
+        assert stat.S_IMODE((data / sub).stat().st_mode) == 0o700
+
+
+def test_the_first_password_stays_out_of_the_log(tmp_path, monkeypatch, caplog):
+    import logging
+    from gpushepherd.app import create_app
+    from gpushepherd.backend import FakeBackend
+    monkeypatch.delenv("SHEPHERD_ADMIN_PASSWORD", raising=False)
+    with caplog.at_level(logging.INFO):
+        create_app(data_dir=str(tmp_path), backend=FakeBackend(), demo=False, autostart=False)
+    path = auth.initial_password_file(Store(tmp_path))
+    password = path.read_text().split("password: ")[1].split()[0]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "INITIAL_PASSWORD.txt" in caplog.text and password not in caplog.text
+
+
+def test_a_wrong_user_name_is_not_logged(stack, caplog):
+    app, client, backend, data = stack
+    client.post("/login", data={"user": "my-secret-password", "password": "x"})
+    assert "my-secret-password" not in caplog.text and "unknown user name" in caplog.text
+
+
+def test_password_hashing_meets_owasp_and_old_hashes_are_upgraded_at_login(stack, monkeypatch):
+    assert auth.COST == 2 ** 17 and auth.R == 8 and auth.P == 1
+    app, client, backend, data = stack
+    store = Store(data)
+    monkeypatch.setattr(auth, "N", 2 ** 8)            # what an older version did, at a test's cost
+    s = store.settings()
+    s.password_hash = auth.hash_password("correct-horse")
+    store.save_settings(s)
+    monkeypatch.setattr(auth, "N", 2 ** 10)           # "today"
+    assert auth.needs_rehash(s.password_hash)
+    login(client)
+    new = store.settings().password_hash
+    assert new.startswith(f"scrypt${2 ** 10}$") and auth.verify_password("correct-horse", new)
+    assert client.get("/settings", follow_redirects=False).status_code == 200   # still logged in
+
+
+def test_hashing_at_full_cost_works():
+    # hashlib refuses 128 MB without a larger maxmem: make sure today's cost really runs
+    assert len(auth._scrypt("x", b"s" * 16, auth.COST, 8, 1, 32)) == 32
+
+
+def test_a_hand_edited_hash_cant_ask_for_gigabytes():
+    assert not auth.verify_password("x", "scrypt$1073741824$8$1$c2FsdA==$ZGlnZXN0")
+
+
+def test_the_settings_page_holds_no_token(stack):
+    app, client, backend, data = stack
+    login(client)
+    token = auth.api_token(Store(data))
+    assert token not in client.get("/settings").text
+    r = client.post("/settings/api-token/show", headers=HX)
+    assert token in r.text and r.headers["Cache-Control"] == "no-store"
+
+
+def test_the_agent_token_works_only_for_the_mcp_server(stack):
+    app, client, backend, data = stack
+    login(client)
+    r = client.post("/settings/agent-token", headers=HX)
+    token = r.text.split("gsa-")[1].split("<")[0].strip()
+    token = "gsa-" + token
+    assert r.headers["Cache-Control"] == "no-store"
+    kept = auth.agent_token_file(Store(data)).read_text()
+    assert token not in kept                                    # only its fingerprint is kept
+    assert "An agent token is set" in client.get("/settings").text
+    from fastapi.testclient import TestClient
+    agent = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    assert agent.get("/api/v1/state").status_code == 403
+    assert agent.get("/api/v1/instances/webui/logins").status_code == 403
+    assert agent.put("/api/v1/instances/x", json={}).status_code == 403
+    assert agent.post("/api/v1/updates/branch", json={"branch": "x"}).status_code == 403
+    assert agent.post("/api/v1/token").status_code == 403
+    rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_status", "arguments": {}}}
+    r = agent.post("/api/v1/mcp", json=rpc)
+    assert r.status_code == 200 and r.json()["result"]["isError"] is False
+    assert client.post("/settings/agent-token/remove", headers=HX).status_code == 204
+    assert agent.post("/api/v1/mcp", json=rpc).status_code == 401

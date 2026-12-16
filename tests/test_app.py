@@ -74,7 +74,7 @@ def test_gpu_handoff_flow(stack):
     app, client, backend, data = stack
     login(client)
     page = client.get("/")
-    assert page.status_code == 200 and "ComfyUI" in page.text and "Llama Swap" in page.text
+    assert page.status_code == 200 and "ComfyUI" in page.text and "CUDA-Swap" in page.text
 
     # LLM alone: both GPUs, coder -> Qwen3 Coder Next
     act(client, app, "llm", "start")
@@ -90,7 +90,7 @@ def test_gpu_handoff_flow(stack):
     # starting ComfyUI moves the LLM: needs confirmation first
     r = act(client, app, "comfyui", "start")
     assert r.headers.get("HX-Retarget") == "#modal-body"
-    assert "Restart Llama Swap to move it from GPUs 0,1 to GPU 1" in r.text
+    assert "Restart CUDA-Swap to move it from GPUs 0,1 to GPU 1" in r.text
     assert "shepherd-comfyui" not in backend.containers
     act(client, app, "comfyui", "start", confirm=True)
     assert gpus_of(backend, "comfyui") == [0] and gpus_of(backend, "llm") == [1]
@@ -109,7 +109,7 @@ def test_gpu_handoff_flow(stack):
     state = client.get("/api/state").json()
     assert state["instances"]["llm"]["gpus"] == [0, 1] and state["instances"]["comfyui"]["running"] is False
     dash = client.get("/ui/dashboard", headers=HX).text
-    assert dash.count('<a href="#inst-llm" title="Go to Llama Swap">Llama Swap</a><span class="on">assigned</span>') == 2  # both GPU cards
+    assert dash.count('<a href="#inst-llm" title="Go to CUDA-Swap">CUDA-Swap</a><span class="on">assigned</span>') == 2  # both GPU cards
 
 
 def test_create_edit_and_validation(stack):
@@ -122,7 +122,7 @@ def test_create_edit_and_validation(stack):
     assert r.status_code == 204 and unquote(r.headers["HX-Redirect"]).startswith("/?msg=Saved Whisper")
     saved = yaml.safe_load((data / "instances" / "whisper.yaml").read_text())
     assert saved["gpu"] == {"mode": "fixed", "gpus": [1], "min_gpus": 1, "max_gpus": 0, "priority": 60,
-                            "cpu_fallback": False, "vram_gb": 0, "vendor": "nvidia"}
+                            "cpu_fallback": False, "vram_gb": 0, "vendor": "nvidia", "primary_gpu": None}
     assert saved["command"] == ["serve", "--fast"]
 
     bad = dict(form, id="other", ports="3000:8080")         # webui already uses 3000
@@ -434,7 +434,7 @@ def test_guided_setup(stack, tmp_path_factory):
     assert 'href="/instances/new/custom"' in page and "llm-coder" not in page and "llm-chat" not in page
     # old "Add model server" and template links still work; the chat and coding servers are one app now
     assert 'name="kind" value="llama-swap"' in client.get("/instances/new?kind=llama-swap").text
-    assert "Install Llama Swap" in client.get("/instances/new/llm-coder").text
+    assert "Install CUDA-Swap" in client.get("/instances/new/llm-coder").text
     r = client.get("/apps/llm-chat?mode=manual", follow_redirects=False)
     assert r.headers["location"] == "/apps/llm-server?mode=manual"
 
@@ -592,11 +592,11 @@ def test_app_store_installs_a_model_server_too(stack, tmp_path_factory):
                "hass_url": "http://ha.lan:8123", "hass_token": "tok", "action": "create"}
     r = client.post("/instances/guided", headers=HX, data=answers)
     assert "at least 8 characters" in r.text and not (data / "instances" / "llm.yaml").exists()
-    assert "A new Llama Swap" in r.text           # no half-made server in the list
+    assert "A new CUDA-Swap" in r.text           # no half-made server in the list
 
     r = client.post("/instances/guided", headers=HX, data=answers | {"password": "long-enough-pw"})
     assert r.status_code == 204, re.findall(r"error-box.*?</div>", r.text)
-    assert "Installed Hermes and Llama Swap" in unquote(r.headers["HX-Redirect"])
+    assert "Installed Hermes and CUDA-Swap" in unquote(r.headers["HX-Redirect"])
     srv = yaml.safe_load((data / "instances" / "llm.yaml").read_text())
     cat = yaml.safe_load((data / "catalogs" / "llm.yaml").read_text())
     assert srv["kind"] == "llama-swap" and srv["app"] == "llm-server" and srv["ports"][0]["host"] == 8080
@@ -649,7 +649,7 @@ def test_swap_waits_for_running_work(stack):
     busy["llm"] = 0
     wait(app)
     assert gpus_of(backend, "comfyui") == [0] and gpus_of(backend, "llm") == [1]
-    assert any("Llama Swap finished its work" in ln for ln in app.state.jobs.history[0].lines)
+    assert any("CUDA-Swap finished its work" in ln for ln in app.state.jobs.history[0].lines)
 
     # Stop now: stops without waiting any longer
     busy["llm"] = 2
@@ -741,7 +741,7 @@ def test_librechat_installs_its_database_and_starts_with_it(stack):
     page = client.get("/apps").text
     assert 'id="app-librechat"' in page and 'id="app-anythingllm"' in page
     assert "librechat-mongodb" not in page                     # companions are not in the App Center
-    assert page.count(">Experimental</span>") == 2 and "Experimental." in client.get("/apps/langflow").text  # Langflow and the Vulkan Llama Swap
+    assert page.count(">Experimental</span>") == 4 and "Experimental." in client.get("/apps/langflow").text  # Langflow, Vulkan-Swap, ROCm-Swap and Omni-Swap
     assert "License: MIT" in client.get("/apps/langflow").text and "License: Apache-2.0" in page
     assert ">Credits</button>" in client.get("/ui/update").text
     cr = client.get("/ui/credits").text
@@ -818,7 +818,7 @@ def test_suggested_models_page(stack, tmp_path_factory):
         time.sleep(0.01)
     part = client.get("/instances/llm/suggestions", headers=HX).text
     assert 'hx-trigger="every 3s"' in part and "Downloading" in part and "/suggestions/qwen3.5-9b/cancel" in part
-    assert "already on Llama Swap" in client.post("/instances/llm/suggestions/qwen3.5-9b/add", headers=HX).headers["HX-Trigger"]
+    assert "already on CUDA-Swap" in client.post("/instances/llm/suggestions/qwen3.5-9b/add", headers=HX).headers["HX-Trigger"]
     r = client.post("/instances/llm/suggestions/qwen3.5-9b/cancel", headers=HX)
     assert "Stopped downloading" in r.headers["HX-Trigger"] and "/suggestions/qwen3.5-9b/download" in r.text
     assert "no suggested model" in client.post("/instances/llm/suggestions/nope/download", headers=HX).headers["HX-Trigger"]
@@ -982,7 +982,7 @@ def test_restart_from_the_models_page_goes_back_there(stack):
     wait(app)
     # the message has "…" in it, which a header can only carry encoded
     assert r.status_code == 204 and unquote(r.headers["HX-Redirect"]).startswith(
-        "/instances/llm/models?msg=Restarting Llama Swap")
+        "/instances/llm/models?msg=Restarting CUDA-Swap")
 
 
 def test_models_page_adds_a_model_from_a_link(stack, monkeypatch):

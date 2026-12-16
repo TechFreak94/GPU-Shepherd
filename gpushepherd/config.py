@@ -7,14 +7,17 @@ Layout of the data directory (SHEPHERD_DATA_DIR):
     catalogs/<id>.yaml         model catalogue for each model-server instance
     linked-models.yaml         models added from a link on a Models page (listed with the suggested ones)
     hf-models.json             models trending on Hugging Face, refreshed daily (suggested when they fit)
+    suggested-models.json      the suggested models list last fetched from GitHub (suggested_list.py)
     generated/<id>/...         files the app renders for containers (do not edit)
     appdata/<app>/...          each app's own data, mounted into its container
     api-token                  the JSON API's token (auth.py); INITIAL_PASSWORD.txt until it is changed
+    agent-token.sha256         hash of the AI agents' MCP-only token, when one was made (auth.py)
+    .first-run-done            marker: the first-run preset was already created (first_run.py)
     state/*.yaml               what the app learned: measured memory and speed, tuning decisions, image
                                checks, drives it mounted, folder moves (budget, tuning, image_updates,
                                drives, moves)
     trash/                     deleted instances and app data, until restored or emptied (trash.py)
-    update/, gpu-unlock/, tailscale/   files shared with update.sh and gpu-unlock.sh on the host
+    update/, gpu-unlock/, nvdriver/, tailscale/   files shared with update.sh, gpu-unlock.sh and nvdriver.sh on the host
 
 Everything the UI saves lands in these files, so they can be backed up, diffed and kept in
 git. They can also be edited by hand; the app re-reads them on every request.
@@ -40,6 +43,9 @@ MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
 # 101...), so neither kind renumbers the other when one goes missing (see gpu.py)
 AMD_BASE = 100
 VENDORS = ("nvidia", "amd")
+# a model server can also run on both kinds at once ("mixed": llama.cpp's Vulkan build sees NVIDIA
+# and AMD GPUs alike). It is planned with each kind's own apps (scheduler.py).
+POLICY_VENDORS = VENDORS + ("mixed",)
 
 
 def gpu_vendor(index: int) -> str:
@@ -102,7 +108,10 @@ class GpuPolicy(BaseModel):
     vram_gb       one-GPU elastic only: the most video memory it uses. Instances with a budget can
                   share a GPU, as many as fit in its memory; 0 = it needs a GPU of its own
     vendor        which kind of GPU it runs on: nvidia (CUDA) or amd (Vulkan, or ROCm). Each kind
-                  is planned on its own: an app only ever gets GPUs of its kind
+                  is planned on its own: an app only ever gets GPUs of its kind. mixed: an Omni-Swap
+                  on both kinds at once (Vulkan), with fixed GPUs of both kinds
+    primary_gpu   mixed only: the NVIDIA GPU that keeps the models' attention layers and context;
+                  None = the first NVIDIA GPU in `gpus`. The others hold MoE models' experts
     """
     mode: Literal["none", "fixed", "elastic"] = "none"
     gpus: list[int] = []
@@ -111,7 +120,8 @@ class GpuPolicy(BaseModel):
     priority: int = Field(default=50, ge=0, le=100)
     cpu_fallback: bool = False
     vram_gb: float = Field(default=0, ge=0, le=1024)
-    vendor: Literal["nvidia", "amd"] = "nvidia"
+    vendor: Literal["nvidia", "amd", "mixed"] = "nvidia"
+    primary_gpu: int | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "GpuPolicy":
@@ -121,7 +131,18 @@ class GpuPolicy(BaseModel):
             raise ValueError("max GPUs must be 0 (no limit) or at least min GPUs")
         if len(set(self.gpus)) != len(self.gpus):
             raise ValueError("a GPU is listed twice")
-        other = [g for g in self.gpus if gpu_vendor(g) != self.vendor]
+        if self.vendor == "mixed":
+            if self.mode != "fixed":
+                raise ValueError("a server on NVIDIA and AMD GPUs together needs fixed GPUs")
+            kinds = {gpu_vendor(g) for g in self.gpus}
+            if kinds != {"nvidia", "amd"}:
+                raise ValueError("a server on NVIDIA and AMD GPUs together needs at least one GPU of each kind")
+            if self.primary_gpu is not None and (self.primary_gpu not in self.gpus
+                                                 or gpu_vendor(self.primary_gpu) != "nvidia"):
+                raise ValueError("the main GPU must be one of its NVIDIA GPUs")
+        elif self.primary_gpu is not None:
+            raise ValueError("only a server on NVIDIA and AMD GPUs together has a main GPU")
+        other = [g for g in self.gpus if not self.takes(g)]
         if other:
             raise ValueError(f"{', '.join(map(gpu_label, other))} is not an {self.vendor.upper()} GPU")
         if self.vram_gb and not (self.mode == "elastic" and self.max_gpus == 1):
@@ -130,6 +151,19 @@ class GpuPolicy(BaseModel):
         if self.cpu_fallback and self.mode != "elastic":
             raise ValueError("only an elastic instance can fall back to the CPU")
         return self
+
+    def takes(self, index: int) -> bool:
+        """Whether a GPU is of a kind this instance runs on."""
+        return self.vendor == "mixed" or gpu_vendor(index) == self.vendor
+
+    @property
+    def primary(self) -> int | None:
+        """mixed: the main GPU (primary_gpu, else its first NVIDIA one); None for other kinds."""
+        if self.vendor != "mixed":
+            return None
+        if self.primary_gpu is not None:
+            return self.primary_gpu
+        return min((g for g in self.gpus if gpu_vendor(g) == "nvidia"), default=None)
 
     @property
     def shares(self) -> bool:
@@ -222,6 +256,8 @@ class Instance(BaseModel):
         hosts = [p.host for p in self.ports]
         if len(hosts) != len(set(hosts)):
             raise ValueError("a host port is used twice")
+        if self.gpu.vendor == "mixed" and self.kind != "llama-swap":
+            raise ValueError("only a Llama Swap model server can use NVIDIA and AMD GPUs together")
         return self
 
     @field_validator("devices")
@@ -283,6 +319,9 @@ class CatalogModel(BaseModel):
     ttl: int = Field(default=0, ge=0, le=604_800)   # unload after this many idle seconds; 0 = stay loaded
     keep_loaded: bool = False          # stays loaded beside other models instead of swapping them out
     preload: bool = False              # loaded as soon as the server starts
+    # on a server with NVIDIA and AMD GPUs together: a MoE model keeps its attention layers and
+    # context on the main GPU and its experts on the others (see connectors/llamaswap.py)
+    spread_experts: bool = True
 
     def offload_for(self, gpu_count: int) -> OffloadRule | None:
         """The rule with the highest min_gpus that gpu_count reaches, like AutoAlias.resolve()."""
@@ -463,6 +502,8 @@ def _load(path: Path, cls):
         raw = _read_yaml(path)
     except yaml.YAMLError as err:
         raise ConfigError(f"{path.name}: not valid YAML ({err})") from err
+    except (OSError, UnicodeDecodeError) as err:   # not UTF-8, not ours to read, gone meanwhile
+        raise ConfigError(f"{path.name}: can't be read ({err})") from err
     try:
         return cls.model_validate(raw)
     except ValidationError as err:
@@ -497,9 +538,19 @@ class Store:
 
     def tighten(self) -> int:
         """Run at startup: make the instance files (and their .prev copies) written by older
-        versions readable by their owner only, as new ones are. They hold passwords, tokens and API
+        versions, and GPU Shepherd's own folders, readable by their owner only, as new ones are. They hold passwords, tokens and API
         keys in their environment. Returns how many were changed."""
         changed = 0
+        # GPU Shepherd's own folders: owner-only too, so other accounts on the host can't look in
+        # (appdata/ and the models folder stay as they are: their owner may use them by hand)
+        for sub in ("instances", "catalogs", "generated", "state", "trash"):
+            folder = self.root / sub
+            try:
+                if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mode & 0o077:
+                    os.chmod(folder, 0o700)
+                    changed += 1
+            except OSError:
+                pass
         for path in (self.root / "instances").glob("*.yaml*"):
             try:
                 if path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o077:

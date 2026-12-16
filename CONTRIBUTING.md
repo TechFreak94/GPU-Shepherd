@@ -48,6 +48,11 @@ how the code fits together, and every module starts with a docstring that says w
   app also needs its license and project page, an entry in [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)
   (a test keeps the two in step) and a test. Say how you tried it, and what you couldn't try
   (for example an image you couldn't download).
+- Suggested models live in `gpushepherd/suggested_models.json`. Each needs `.gguf` files on Hugging
+  Face, its license and its makers' settings, and must be generic like the apps (tests check the
+  file). Installs fetch the file from the branch they follow about once a day, so a merged change
+  reaches them without a release. A scheduled workflow proposes newer versions of the listed
+  models every two weeks; check their settings before merging.
 - User-facing text: plain language, say what will happen and why.
 - Keep everything generic. Don't put your own hostnames, IP addresses, usernames, home folders,
   email addresses, API keys or tokens in code, tests, examples, docs or screenshots. Use
@@ -134,7 +139,8 @@ most of it. Never paste secrets or private data into a tool.
   pushes directly to either (the release bot's *Release X.Y.Z* commit, and its merge of `main`
   into `testing`, are the exceptions).
 - The **Tests** check must pass, and a maintainer must approve. Pull requests from first-time
-  contributors need a maintainer to start the checks.
+  contributors need a maintainer to start the checks. Dependabot's minor and patch updates into
+  `testing` merge themselves once the checks pass; major ones wait for a maintainer.
 - Code owners ([CODEOWNERS](.github/CODEOWNERS)) review changes to anything that touches how the
   project is built, released or installed or that handles credentials or Docker: `.github/`,
   `install.sh`, `update.sh`, `Dockerfile`, the compose files, `scripts/`, `auth.py`, `backend.py`

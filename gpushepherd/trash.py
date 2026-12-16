@@ -99,15 +99,34 @@ class Trash:
         eid = _free(self.root, f"{stamp}-files")
         (self.root / eid).mkdir(parents=True)
         dest = Path(folder) / ".shepherd-trash" / eid
-        pairs = [(p, str(dest / f"{n}-{Path(p).name}")) for n, p in enumerate(paths)]
+        pairs = [(p, str(dest / f"{n}-{Path(p).name}")) for n, p in enumerate(dict.fromkeys(paths))]
         try:
             self.ops.move(folder, pairs)
         except Exception:
+            self._move_back(folder, pairs)
             shutil.rmtree(self.root / eid, ignore_errors=True)
             raise
         entry = Entry(eid, title, time.time(), [], [Item(src, dst, folder) for src, dst in pairs])
         self._save(entry)
         return entry
+
+    def _move_back(self, folder: str, pairs: list[tuple[str, str]]) -> None:
+        """After a move that failed partway: put back the files that did move (best effort), so
+        none are left in the hidden trash folder with no entry. Where GPU Shepherd can't see the
+        folder it tries every file, one at a time."""
+        visible = Path(folder).is_dir()
+        for src, dst in reversed(pairs):
+            if visible and (not os.path.lexists(dst) or os.path.lexists(src)):
+                continue
+            try:
+                self.ops.move(folder, [(dst, src)])
+            except Exception as err:      # noqa: BLE001 - a file that never moved can't move back
+                log.debug("trash: could not put %s back (%s)", src, err)
+        if visible and pairs:
+            try:
+                Path(pairs[0][1]).parent.rmdir()      # only if it is empty now
+            except OSError:
+                pass
 
     # ------------------------------------------------------------------ looking
     def entries(self, sizes: bool = True) -> list[Entry]:

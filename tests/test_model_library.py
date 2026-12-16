@@ -13,9 +13,9 @@ from gpushepherd.connectors.llamaswap import render
 
 
 def test_suggestions_are_generic_and_complete():
-    keys = [s.key for s in ml.SUGGESTIONS]
+    keys = [s.key for s in ml.suggestions()]
     assert len(keys) == len(set(keys))
-    for s in ml.SUGGESTIONS:
+    for s in ml.suggestions():
         assert s.uses and set(s.uses) <= {"chat", "coder", "embed"}
         assert all(f.url.startswith("https://huggingface.co/") and f.url.endswith("/" + f.name) for f in s.files)
         assert s.model.name.endswith(".gguf") and s.page.startswith("https://huggingface.co/")

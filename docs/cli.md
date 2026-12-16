@@ -5,6 +5,7 @@ Everything GPU Shepherd does from the command line. Run the scripts from the fol
 - [`install.sh`](#installsh): install, or re-run to fill in what is missing
 - [`update.sh`](#updatesh): update, roll back, restore settings, dashboard updates
 - [`gpu-unlock.sh`](#gpu-unlocksh): the experimental tensor unlock
+- [`nvdriver.sh`](#nvdriversh): the experimental community NVIDIA driver
 - [`gpu-shepherd`](#gpu-shepherd): the app itself, and [commands](#commands) for everything the dashboard does
 - [`download-models.sh`](#download-modelssh): a preset's model files
 - [Environment variables](#environment-variables)
@@ -71,6 +72,7 @@ read from `compose.yaml`.
 | `--clear-token` | Forget that token. |
 | `--enable-dashboard-updates` | Install the systemd service behind the dashboard's Update button. |
 | `--disable-dashboard-updates` | Remove it. |
+| `--driver-auto-updates hold\|allow` | `hold`: unattended-upgrades leaves the NVIDIA driver (and, with Ubuntu's ready-built driver modules, kernels) alone, because replacing the driver while the old one is loaded stops every GPU app until a restart. It is done automatically once on a machine with an apt-installed driver. `allow` undoes it. See [System updates and the NVIDIA driver](updates.md#system-updates-and-the-nvidia-driver). |
 | `--gpu-links` | Only make sure NVIDIA GPUs stay in containers through a `systemctl daemon-reload`: makes the `/dev/char` links now, and installs a boot service (`gpu-shepherd-nvidia-links`) and a udev rule that make them again. Every other `update.sh` run, the daily check too, does this as well. Nothing happens on WSL2 or without NVIDIA. |
 | `-q`, `--quiet` | Print less. |
 | `-h`, `--help` | List the options. |
@@ -137,6 +139,36 @@ boot entries, so GRUB's recovery mode boots without it and turns it off. The fir
 has 10 minutes to show every chosen card unlocked and every GPU in `nvidia-smi`; if it doesn't, the
 unlock turns itself off for the next boots. Exit status: 0 done, 1 an error.
 
+## nvdriver.sh
+
+Experimental. Installs [nvdriver](https://github.com/QuixiAI/nvdriver), a community replacement for
+NVIDIA's kernel driver. The same thing is in the dashboard under Settings > Experimental (see
+[Community NVIDIA driver](advanced.md#community-nvidia-driver)); this is the script behind it. Switching
+drivers takes effect at the next reboot.
+
+```bash
+sudo ./nvdriver.sh --check      # what this machine has; changes nothing
+sudo ./nvdriver.sh --nvidia-driver   # replace NVIDIA's driver with 580.178.04, the version it needs
+sudo ./nvdriver.sh --install    # build the pinned version (not used yet)
+sudo ./nvdriver.sh --on         # use it from the next boot
+sudo ./nvdriver.sh --off        # NVIDIA's own driver from the next boot (the rollback)
+```
+
+| Option | What it does |
+|---|---|
+| `--check` | Shows the cards, what is installed and what the next boot uses. Changes nothing. |
+| `--nvidia-driver` | Removes the installed NVIDIA driver packages and installs 580.178.04 with NVIDIA's own installer (used from the next boot); apt is kept from installing another NVIDIA driver over it. |
+| `--install` | Builds and installs a fixed, reviewed version of nvdriver for the running kernel. |
+| `--on`, `--off` | Use nvdriver, or NVIDIA's driver, from the next boot. |
+| `--uninstall` | `--off`, then removes what `--install` added. |
+| `--install-service`, `--remove-service` | Install or remove the small systemd service the dashboard uses to ask for these. Dashboard updates install it too. |
+| `-q`, `--quiet`, `-h`, `--help` | Print less; show the options. |
+
+It needs NVIDIA's driver 580.178.04 and refuses Secure Boot, WSL, and a machine with gpu-unlock turned on.
+The option goes only on the normal boot entries, so GRUB's recovery mode boots with NVIDIA's driver and
+turns nvdriver off; the first boot has 10 minutes to show every card on nvdriver, otherwise it turns
+itself off. Exit status: 0 done, 1 an error.
+
 ## gpu-shepherd
 
 The app itself. Without a command it runs the web UI; with one it manages the GPU Shepherd that is
@@ -162,6 +194,7 @@ it ask questions and follow a change as it runs). Options go before the command,
 | `--demo` | Fake GPUs and containers, no Docker needed; data goes to a temporary folder. Log in as `admin` / `demo-password`. The log prints the API token for commands. |
 | `--demo-preset NAME` | The preset the demo starts with. Default `starter`. |
 | `--demo-gpus N` | How many 8 GB GPUs the demo fakes, to try a bigger machine. Default 2. |
+| `--demo-amd-gpus N` | How many 8 GB AMD GPUs the demo fakes besides them (to try Vulkan-Swap and Omni-Swap). Default 0. |
 | `--reset-password` | Set a new admin password and exit: asks for one (run with `docker exec -it`), or makes one up and prints it. |
 | `--password-stdin` | With `--reset-password`: read the new password from standard input, for scripts. |
 | `--url URL` | Commands: the GPU Shepherd to manage, e.g. `http://server:8090`. Default `http://127.0.0.1:<port>`, or `$SHEPHERD_URL`. |
@@ -172,7 +205,8 @@ it ask questions and follow a change as it runs). Options go before the command,
 ### Commands
 
 Everything on the dashboard, the App Center, the Models pages and Settings has a command. The
-theme is the one exception: it is a choice saved in each browser.
+exceptions are the theme (a choice saved in each browser) and the two experimental settings, which
+have the host scripts [`gpu-unlock.sh`](#gpu-unlocksh) and [`nvdriver.sh`](#nvdriversh) and the [API](api.md#tensor-unlock) instead.
 
 | Command | What it does | On the dashboard |
 |---|---|---|
@@ -188,7 +222,7 @@ theme is the one exception: it is a choice saved in each browser.
 | `delete ID` | Delete the instance: its settings, model list and app data folder go to the [trash](advanced.md#storage-and-trash) (model files stay). A running one is stopped first and waits for running work. Asks first; `-y` doesn't. | Delete |
 | `apps` | The App Center's apps and what is installed from each. | App Center |
 | `apps show KEY` | An app, whether it is Experimental, its license, what it also installs and what is left to do afterwards, the answers its install form starts with, and the choices for each. | Install |
-| `apps install KEY [KEY=VALUE...]` | Install an app. Only give what differs from `apps show`: `apps install comfyui gpu=pin:1 port=8189`, `apps install llm-server chat_file=qwen3.5-9b/Qwen3.5-9B-UD-Q4_K_XL.gguf` (a suggested model, downloaded for you), `apps install open-webui server=new chat_file=...` (installs a Llama Swap server with it), `apps install librechat` (and its database). | Install |
+| `apps install KEY [KEY=VALUE...]` | Install an app. Only give what differs from `apps show`: `apps install comfyui gpu=pin:1 port=8189`, `apps install llm-server chat_file=qwen3.5-9b/Qwen3.5-9B-UD-Q4_K_XL.gguf` (a suggested model, downloaded for you), `apps install open-webui server=new chat_file=...` (installs a CUDA-Swap server with it), `apps install librechat` (and its database). | Install |
 | `apps manual KEY [KEY=VALUE...]` | Print the instance an install would make, as YAML, without saving it: edit it and `apply` it. | Manual |
 | `models list SERVER` | A model server's models, which are loaded, and its auto tags. | Models |
 | `models files SERVER` | The .gguf files the server can see. | Models › file list |
@@ -216,12 +250,13 @@ theme is the one exception: it is a choice saved in each browser.
 | `jobs skip N`, `jobs cancel N` | While a change waits for running work: stop without waiting longer, or call it off. | Stop now / Cancel change |
 | `settings`, `settings set KEY=VALUE...` | Show settings, or set `bind_address`, `network`, `trash_days`, `image_check_hours` and `hf_suggestions` (`true` or `false`). | Settings › Containers, App updates, Suggested models; Storage › Trash |
 | `password` | Change the admin password (asks for the current and the new one). | Settings › Password |
-| `token` | Print the API token. `--new` makes a new one; the old one stops working. Reads the data folder, so it works without the app running. | Settings › Automation |
+| `token` | Print the API token. `--new` makes a new one; the old one stops working. `--agent` makes a token for an AI agent instead, which works only for the MCP server (shown once). Reads the data folder, so it works without the app running. | Settings › Automation |
 | `update` | Running version, and whether an update is waiting. | Version number |
 | `update check`, `update install` | Ask the update service to check, or to update (asks first; `-y` doesn't). Needs [dashboard updates](#updating-from-the-dashboard); otherwise run `update.sh` on the host. | Check for updates / Update |
 | `update log` | The log of the last check or update. | Update log |
 | `update branch [NAME]` | Without a name: the branch being followed and the others on the remote. With one: switch to it and rebuild (asks first; `-y` doesn't). Needs dashboard updates. | Settings › Updates › Follow branch |
 | `update set-token USER`, `update clear-token` | Save or forget a GitHub token for a private repository (asks for it, or reads it from standard input). | Settings › Updates › Private repository |
+| `system-updates`, `system-updates ACTION` | Without an action: the server's waiting operating system updates, which are held back (the NVIDIA driver) and whether a restart is needed. `refresh` (re-read the list), `check` (ask the mirrors), `install` (all but the held driver and kernel; asks first) or `install-all` (the driver too; asks first, `-y` doesn't). Needs dashboard updates and apt. | Settings › Updates › System updates |
 | `tailscale [ACTION]` | Without an action: this machine's Tailscale state and the addresses to open the dashboard at. `install`, `up` (prints the login link), `down`, `https-on`, `https-off`, `logout`, `refresh`. Needs dashboard updates. | Settings › Remote access |
 | `power`, `power restart\|reboot\|shutdown` | Without an action: what is running and whether the server can be restarted from here. Restart GPU Shepherd (apps keep running), restart the whole server or shut it down (asks first; `-y` doesn't; the last two need dashboard updates). | Power icon |
 | `changelog` | What changed in each version (`--limit N`, default 5). | Changelog |
@@ -248,8 +283,8 @@ data folder (change it under Settings afterwards, which deletes the file). Eithe
 once, without a restart. Without `-it` it can't ask, so it makes one up. From a script, pipe the
 password in: `printf '%s\n' "$PASSWORD" | sudo docker exec -i gpu-shepherd gpu-shepherd --reset-password --password-stdin`.
 
-On the first start, the generated password is in the same file and in
-`sudo docker compose logs gpu-shepherd`.
+On the first start, the generated password is in the same file; `sudo docker compose logs gpu-shepherd`
+says where that file is (the password itself is never logged).
 
 ### Run without Docker or GPUs
 

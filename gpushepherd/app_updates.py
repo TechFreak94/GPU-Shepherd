@@ -210,7 +210,7 @@ def _server(inst: Instance, cat: Catalog, m: tpl.Machine) -> list[Update]:
                            "stays loaded beside the chat model, so chat apps can search your documents."],
                           kind="embed-model"))
     for x in cat.models:
-        s = next((s for s in model_library.SUGGESTIONS if s.model.name == PurePosixPath(x.file).name), None)
+        s = next((s for s in model_library.known() if s.model.name == PurePosixPath(x.file).name), None)
         if not s or s.role != x.role:
             continue
         new = x.model_copy(deep=True)

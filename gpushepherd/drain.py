@@ -2,8 +2,9 @@
 
 A GPU swap, a restart or Stop used to stop containers at once, cutting off a chat answer or an
 image half way. Now the engine first asks each container that is about to stop whether it is
-busy (see DrainPolicy in config.py), and waits until it is idle, the timeout passes, or someone
-presses "Stop now" or "Cancel" on the dashboard.
+busy (see DrainPolicy in config.py), and waits until it is idle, the timeout passes (then it
+stops anyway or calls the change off, as on_timeout says), or someone presses "Stop now" or
+"Cancel change" on the dashboard.
 
 GPU Shepherd isn't in the path of the requests, so it can't turn new work away while it waits:
 work that arrives in the meantime (a new chat message, another queued prompt) is waited for too,

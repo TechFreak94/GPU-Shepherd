@@ -29,8 +29,9 @@ from .config import (Catalog, CatalogModel, ConfigError, GpuPolicy, Instance, Of
 
 LLAMA_SWAP_IMAGE = "ghcr.io/mostlygeek/llama-swap:cuda"
 LLAMA_SWAP_VULKAN_IMAGE = "ghcr.io/mostlygeek/llama-swap:vulkan"
+LLAMA_SWAP_ROCM_IMAGE = "ghcr.io/mostlygeek/llama-swap:rocm"
 # what a client app needs: any of the App Center's model servers, which all speak the OpenAI API
-NEEDS_SERVER = "A model server to chat with (Llama Swap, vLLM or Ollama)"
+NEEDS_SERVER = "A model server to chat with (one of the Llama Swaps, vLLM or Ollama)"
 # what Speaches downloads first, and Open WebUI's voice uses
 STT_MODEL = "Systran/faster-distil-whisper-large-v3"
 TTS_MODEL = "speaches-ai/Kokoro-82M-v1.0-ONNX"
@@ -95,21 +96,22 @@ class Template:
     user: str | None = None                    # run as this user (uid:gid) instead of the image's own
     shm_size: str | None = None                # shared memory, for apps that split work across GPUs
     engine: str = ""                           # "vllm": a model server with its own install answers (see VLLM_*)
-    bundled_slot: str = "chat"                 # the model slot a Llama Swap installed alongside it fills
+    bundled_slot: str = "chat"                 # the model slot a CUDA-Swap installed alongside it fills
     own_init: bool = False                     # the image's entrypoint must be PID 1 (its own init, e.g. s6-overlay)
     cpu_ok: bool = False                       # a model server that keeps answering on the CPU (slower)
                                                # while an image app has the only GPU, instead of stopping
-    vendor: str = "nvidia"                     # the kind of GPU it runs on: nvidia or amd (GpuPolicy.vendor)
+    vendor: str = "nvidia"                     # the kind of GPU it runs on: nvidia, amd or mixed (GpuPolicy.vendor)
     kv_cache: str = ""                         # every model's KV cache type, whatever a suggested model's own is
 
 
 TEMPLATES: tuple[Template, ...] = (
     Template(
-        key="llm-server", tag="Model Server", badge="LLM", title="Llama Swap", group="Model servers",
-        blurb="An OpenAI-compatible model server that loads whichever model a client asks for: chat, coding or both.",
+        key="llm-server", tag="Model Server", badge="CU", title="CUDA-Swap", group="Model servers",
+        blurb="The Llama Swap model server on NVIDIA GPUs (CUDA): OpenAI-compatible, it loads whichever model "
+              "a client asks for: chat, coding or both.",
         points=("llama-swap + llama.cpp", "Uses every free GPU and gives them back when something else needs one",
                 "Pick a chat model and a coding model now, or add models later"),
-        default_id="llm", default_name="Llama Swap", description="llama-swap model server",
+        default_id="llm", default_name="CUDA-Swap", description="llama-swap model server (CUDA)",
         kind="llama-swap", image=LLAMA_SWAP_IMAGE, container_port=8080, host_port=8080, gpu="all",
         open_path="/ui", models_mount=("", MODELS_IN_CONTAINER, True), cpu_ok=True,
         models=(ModelSlot(key="chat", label="Chat model", alias="chat", ctx_size=32768,
@@ -129,13 +131,13 @@ TEMPLATES: tuple[Template, ...] = (
         # layer split over every card (Vulkan has no row split), contexts sized for 8 GB, and an f16
         # KV cache, which needs no flash attention (cards without matrix cores run it slowly, and a
         # quantised V cache can't do without it)
-        key="llm-server-vulkan", tag="Model Server", badge="VK", title="Llama Swap (Vulkan)", group="Model servers",
+        key="llm-server-vulkan", tag="Model Server", badge="VK", title="Vulkan-Swap", group="Model servers",
         blurb="The Llama Swap model server on AMD GPUs through Vulkan, tuned for several 8 GB cards such as the RX 580.",
         points=("llama-swap + llama.cpp's Vulkan build: no ROCm needed, so older Polaris cards work",
                 "Uses every free AMD GPU, splitting models across them layer by layer, and gives them back "
                 "when another AMD app needs one",
                 "Pick a chat model and a coding model now, or add models later"),
-        default_id="llm-vulkan", default_name="Llama Swap (Vulkan)", description="llama-swap model server (Vulkan)",
+        default_id="llm-vulkan", default_name="Vulkan-Swap", description="llama-swap model server (Vulkan)",
         kind="llama-swap", image=LLAMA_SWAP_VULKAN_IMAGE, container_port=8080, host_port=8080, gpu="all",
         vendor="amd", kv_cache="f16", open_path="/ui", models_mount=("", MODELS_IN_CONTAINER, True), cpu_ok=True,
         models=(ModelSlot(key="chat", label="Chat model", alias="chat", ctx_size=16384, kv_cache="f16",
@@ -150,10 +152,71 @@ TEMPLATES: tuple[Template, ...] = (
                           hint="For chatting with your documents (RAG) in Open WebUI, AnythingLLM and LibreChat. "
                                "It stays loaded beside the other models, on the CPU.")),
         after_install="It gets only the AMD GPUs GPU Shepherd gives it (each one's /dev/dri render node), so a "
-                      "built-in graphics chip is left alone. Apps here can use it like the other Llama Swap.",
+                      "built-in graphics chip is left alone. Apps here can use it like CUDA-Swap.",
         experimental="Not yet tried on real AMD GPUs.",
         needs="AMD GPUs with the amdgpu driver (Vulkan: RX 400/500 series or newer); models larger than their "
               "memory can use system RAM",
+        license="MIT (llama-swap and llama.cpp)", docs="https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md#vulkan"),
+    Template(
+        # llama.cpp's ROCm (HIP) build, for newer AMD cards that ROCm supports (gpu.ROCM_TARGETS:
+        # RX 6800/6900, RX 7000 and 9000 series, Instinct): faster prompt reading than Vulkan, flash
+        # attention, and an 8-bit KV cache, like CUDA-Swap. The engine gives it /dev/kfd as well as
+        # the GPUs' render nodes, and tells each model its GPUs with HIP_VISIBLE_DEVICES.
+        key="llm-server-rocm", tag="Model Server", badge="RO", title="ROCm-Swap", group="Model servers",
+        blurb="The Llama Swap model server on newer AMD GPUs through ROCm, such as the RX 7900 XTX or RX 9070.",
+        points=("llama-swap + llama.cpp's ROCm build: RX 6800/6900, RX 7000 and 9000 series and Instinct cards",
+                "Uses every free AMD GPU and gives them back when another AMD app needs one",
+                "Pick a chat model and a coding model now, or add models later"),
+        default_id="llm-rocm", default_name="ROCm-Swap", description="llama-swap model server (ROCm)",
+        kind="llama-swap", image=LLAMA_SWAP_ROCM_IMAGE, container_port=8080, host_port=8080, gpu="all",
+        vendor="amd", open_path="/ui", models_mount=("", MODELS_IN_CONTAINER, True), cpu_ok=True,
+        models=(ModelSlot(key="chat", label="Chat model", alias="chat", ctx_size=32768,
+                          sampling="--temp 0.7 --top-p 0.95",
+                          hint="For chat apps such as Open WebUI and Hermes Agent."),
+                ModelSlot(key="coder", label="Coding model", alias="coder", ctx_size=65536,
+                          sampling="--temp 0.3 --top-p 0.95",
+                          hint="For coding agents and editor plugins (Aider, Continue, OpenCode): long context, steadier sampling."),
+                ModelSlot(key="embed", label="Embeddings model", alias="embed", ctx_size=8192, kv_cache="f16",
+                          role="embed",
+                          hint="For chatting with your documents (RAG) in Open WebUI, AnythingLLM and LibreChat. "
+                               "It stays loaded beside the other models, on the CPU.")),
+        after_install="It gets only the AMD GPUs GPU Shepherd gives it (each one's /dev/dri render node, plus "
+                      "/dev/kfd, which ROCm needs). Older cards such as the RX 580 aren't supported by ROCm: "
+                      "use Vulkan-Swap for those. Apps here can use it like CUDA-Swap.",
+        experimental="Not yet tried on real AMD GPUs.",
+        needs="Newer AMD GPUs that ROCm supports (RX 6800/6900, RX 7000 or 9000 series, Instinct) with the "
+              "amdgpu driver; nothing else to install on the host",
+        license="MIT (llama-swap and llama.cpp)", docs="https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md#hip"),
+    Template(
+        # llama.cpp's Vulkan build on an NVIDIA GPU and AMD GPUs together: the NVIDIA one (the main
+        # GPU) keeps every layer and the context, and a MoE model's experts go to the AMD ones, where
+        # they run in place (connectors/llamaswap.py, Mixed). Dense models split by layer over all.
+        key="llm-server-mixed", tag="Model Server", badge="OM", title="Omni-Swap", group="Model servers",
+        blurb="The Llama Swap model server on an NVIDIA GPU and AMD GPUs together, so a model can use all their memory.",
+        points=("llama-swap + llama.cpp's Vulkan build, which runs NVIDIA and AMD GPUs in one model",
+                "MoE models keep their attention and context on the NVIDIA GPU and their experts on the "
+                "AMD GPUs, which run them in place: only small results cross between the cards",
+                "Other models are split across every GPU, layer by layer"),
+        default_id="llm-mixed", default_name="Omni-Swap",
+        description="llama-swap model server (NVIDIA + AMD, Vulkan)",
+        kind="llama-swap", image=LLAMA_SWAP_VULKAN_IMAGE, container_port=8080, host_port=8080, gpu="all",
+        vendor="mixed", kv_cache="f16", open_path="/ui", models_mount=("", MODELS_IN_CONTAINER, True),
+        models=(ModelSlot(key="chat", label="Chat model", alias="chat", ctx_size=32768, kv_cache="f16",
+                          sampling="--temp 0.7 --top-p 0.95",
+                          hint="For chat apps such as Open WebUI and Hermes Agent. A MoE model makes the "
+                               "most of the AMD GPUs."),
+                ModelSlot(key="coder", label="Coding model", alias="coder", ctx_size=65536, kv_cache="f16",
+                          sampling="--temp 0.3 --top-p 0.95",
+                          hint="For coding agents and editor plugins (Aider, Continue, OpenCode)."),
+                ModelSlot(key="embed", label="Embeddings model", alias="embed", ctx_size=8192, kv_cache="f16",
+                          role="embed",
+                          hint="For chatting with your documents (RAG) in Open WebUI, AnythingLLM and LibreChat. "
+                               "It stays loaded beside the other models, on the CPU.")),
+        after_install="It always has every NVIDIA and AMD GPU it was installed with (the first NVIDIA one "
+                      "is the main GPU), so other apps can't use them while it runs. NVIDIA's Vulkan driver "
+                      "comes in through the NVIDIA Container Toolkit's graphics part.",
+        experimental="Not yet tried on real GPUs. Vulkan reads prompts more slowly than CUDA on the NVIDIA GPU.",
+        needs="An NVIDIA GPU and one or more AMD GPUs (amdgpu driver; RX 400/500 series or newer)",
         license="MIT (llama-swap and llama.cpp)", docs="https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md#vulkan"),
     Template(
         key="ollama", tag="Model Server", badge="OL", title="Ollama", group="Model servers",
@@ -161,11 +224,11 @@ TEMPLATES: tuple[Template, ...] = (
         points=("Uses every free GPU, gives them back when something else needs one, and keeps answering on "
                 "the CPU (slower) meanwhile",
                 "Models from Ollama's library, kept in the models folder's ollama/ subfolder",
-                "Chat apps here can use it like the Llama Swap, through its OpenAI-compatible API"),
+                "Chat apps here can use it like CUDA-Swap, through its OpenAI-compatible API"),
         default_id="ollama", default_name="Ollama", description="Ollama model server",
         image="ollama/ollama:latest", container_port=11434, host_port=11434, gpu="all",
         # Ollama's own default context is 4K on GPUs under 24 GB, too short for agents (Hermes,
-        # OpenCode) and documents: the same 32K as the Llama Swap's chat model, with its 8-bit cache
+        # OpenCode) and documents: the same 32K as CUDA-Swap's chat model, with its 8-bit cache
         env={"OLLAMA_HOST": "0.0.0.0:11434", "OLLAMA_CONTEXT_LENGTH": "32768", "OLLAMA_FLASH_ATTENTION": "1",
              "OLLAMA_KV_CACHE_TYPE": "q8_0"},
         models_mount=("ollama", "/root/.ollama/models", False), cpu_ok=True,
@@ -175,14 +238,14 @@ TEMPLATES: tuple[Template, ...] = (
                       "tokens of context (under Edit). Apps that list the server's models (Open WebUI, "
                       "LibreChat) show every model you pull. It answers at http://this-machine:PORT, and has no login or "
                       "API key, so keep that port off the internet. Home Assistant 2026.8 or newer can use the "
-                      "Llama Swap through its llama.cpp integration instead.",
+                      "a Llama Swap server through its llama.cpp integration instead.",
         needs="An NVIDIA GPU", license="MIT", docs="https://docs.ollama.com"),
     Template(
         key="vllm", tag="Model Server", badge="vL", title="vLLM", group="Model servers", engine="vllm",
         blurb="A fast OpenAI-compatible server for one Hugging Face model, built for many people chatting at once.",
         points=("One model, kept loaded, split across the GPUs you give it",
                 "Downloads the model from Hugging Face into the models folder's huggingface/ subfolder",
-                "Chat apps here can use it like the Llama Swap, as the model chat"),
+                "Chat apps here can use it like CUDA-Swap, as the model chat"),
         default_id="vllm", default_name="vLLM", description="vLLM model server",
         image="vllm/vllm-openai:latest", container_port=8000, host_port=8000, gpu="one",
         models_mount=("huggingface", "/root/.cache/huggingface", False), secrets=("VLLM_API_KEY",),
@@ -398,6 +461,8 @@ def gpu_choices(gpus: list, t: Template | None = None) -> dict[str, str]:
     "up:N" for each in-between count when there are 3 or more GPUs, and "pin:I" per GPU when there
     are 2 or more. vLLM splits its model across a fixed number of GPUs, so it gets "gpus:N"
     (2, 4 or 8: counts a model's layers split evenly into) instead of "up to" counts."""
+    if t is not None and t.vendor == "mixed":     # every NVIDIA and AMD GPU, always
+        return {"all": "Every NVIDIA and AMD GPU (the first NVIDIA one is the main GPU)"}
     gpus = [g for g in gpus if gpu_vendor(g.index) == (t.vendor if t else "nvidia")]   # the kind it runs on
     pins = {f"pin:{g.index}": f"Always {gpu_label(g.index)} ({g.name}, {g.mem_total / 1024:.0f} GB)" for g in gpus} \
         if len(gpus) > 1 else {}
@@ -422,8 +487,8 @@ def matches(t: Template, inst: Instance) -> bool:
     if inst.kind == "llama-swap" or t.kind == "llama-swap":
         if inst.kind != t.kind:
             return False
-        # one installed from the Vulkan Llama Swap is that; every other llama-swap instance (made by
-        # hand, or from before there were two) is the Llama Swap
+        # one installed from Vulkan-Swap, ROCm-Swap or Omni-Swap is that; every other llama-swap
+        # instance (made by hand, or from before there were several) is CUDA-Swap
         app = RENAMED.get(inst.app, inst.app)
         return app == t.key if app in LLAMA_SWAP_APPS else t.key == BUNDLED_SERVER
     if inst.app:
@@ -445,8 +510,10 @@ def tag_for(inst: Instance) -> str:
     return next((t.tag for t in TEMPLATES if matches(t, inst)), OTHER_TAG)
 
 
-# Default names an app used to be installed under; they show as its current title
-LEGACY_NAMES = {"llm-server": ("llm server",)}
+# Default names an app used to be installed under; they show as its current title (the Llama Swaps
+# were renamed CUDA-Swap, Vulkan-Swap and Omni-Swap; their files keep the old name until edited)
+LEGACY_NAMES = {"llm-server": ("llm server", "llama swap"), "llm-server-vulkan": ("llama swap (vulkan)",),
+                "llm-server-mixed": ("llama swap (nvidia + amd)",)}
 
 
 def app_name(inst: Instance) -> str:
@@ -461,7 +528,7 @@ def app_name(inst: Instance) -> str:
     if inst.name.casefold() in (t.tag.casefold(), *LEGACY_NAMES.get(t.key, ())):
         return t.title
     head, _, suffix = inst.name.rpartition(" ")
-    if head.casefold() == t.tag.casefold() and suffix == inst.id.rsplit("-", 1)[-1]:
+    if head.casefold() in (t.tag.casefold(), *LEGACY_NAMES.get(t.key, ())) and suffix == inst.id.rsplit("-", 1)[-1]:
         return f"{t.title} {suffix}"
     return inst.name
 
@@ -552,6 +619,7 @@ class Machine:
     model_sizes: dict[str, float]      # container path of a .gguf file -> size in GB
     ram_gb: float = 0.0                # system RAM (0 = unknown)
     amd_gpu_mem_gb: list[float] = field(default_factory=list)   # the AMD GPUs, for apps that run on them
+    gpu_indices: list[int] = field(default_factory=list)        # every GPU's number, NVIDIA then AMD (mixed servers)
     suggestions: tuple = ()            # suggested models besides the built-in ones (model_library.Suggestion)
     checkpoints: dict[str, list[str]] = field(default_factory=dict)   # ComfyUI instance id -> its checkpoint files
     comfy_workflows: dict[str, dict] = field(default_factory=dict)    # ComfyUI instance id -> the user's own workflows
@@ -610,7 +678,13 @@ def build(t: Template, a: dict, m: Machine) -> tuple[Instance, list[CatalogModel
     port = str(a.get("port", "")).strip()
     if not port.isdigit() or not 1 <= int(port) <= 65535:
         raise ConfigError("Port: enter a number from 1 to 65535")
-    gpu = _gpu_policy(str(a.get("gpu") or t.gpu), t.priority, t.vendor)
+    if t.vendor == "mixed":
+        try:
+            gpu = GpuPolicy(mode="fixed", gpus=m.gpu_indices, priority=t.priority, vendor="mixed")
+        except ValueError as err:
+            raise ConfigError("this server needs an NVIDIA GPU and an AMD GPU on this machine") from err
+    else:
+        gpu = _gpu_policy(str(a.get("gpu") or t.gpu), t.priority, t.vendor)
     if t.cpu_ok and gpu.mode == "elastic":
         # a chat server keeps answering (on the CPU, slower) while an image app has the only GPU
         gpu.cpu_fallback = True
@@ -670,6 +744,8 @@ def build(t: Template, a: dict, m: Machine) -> tuple[Instance, list[CatalogModel
 
 def gpu_mem_gb(t: Template, m: Machine) -> list[float]:
     """The video memory (GB) of each GPU of the kind the app runs on, for fitting and offloading models."""
+    if t.vendor == "mixed":
+        return m.gpu_mem_gb + m.amd_gpu_mem_gb
     return m.amd_gpu_mem_gb if t.vendor == "amd" else m.gpu_mem_gb
 
 
@@ -703,7 +779,7 @@ def companions(t: Template, inst: Instance) -> list[Instance]:
 
 def bundled_server(a: dict, m: Machine, appdata_root: str,
                    slot: str = BUNDLED_SLOT) -> tuple[Instance, Catalog] | None:
-    """The Llama Swap an app installs alongside itself when asked to (server = "new"),
+    """The CUDA-Swap an app installs alongside itself when asked to (server = "new"),
     built from the answers' models folder and model file, with its catalogue (and API key). Adds it
     to the machine, so the app's own build connects to it."""
     if str(a.get("server", "")) != NEW_SERVER:

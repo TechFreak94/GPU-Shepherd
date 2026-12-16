@@ -1,5 +1,6 @@
 """Password hashing (scrypt, standard library), the first-run admin password, what keeps a login
-valid (session_stamp) and the limit on wrong logins (LoginLimiter)."""
+valid (session_stamp), the limit on wrong logins (LoginLimiter), the API token and the limited
+token for AI agents (agent token)."""
 from __future__ import annotations
 
 import base64
@@ -13,7 +14,13 @@ from pathlib import Path
 
 from .config import Settings, Store
 
-N, R, P = 2 ** 14, 8, 1
+# OWASP's minimum for scrypt (Password Storage Cheat Sheet): N=2^17, r=8, p=1, about 128 MB and a
+# few tenths of a second per hash. A hash keeps its own cost, so older ones (2^14) still verify, and
+# a login with one saves a new hash (needs_rehash). At most HASHING hashes run at once, so a burst
+# of logins can't take more than a few hundred MB.
+COST = 2 ** 17
+N, R, P = COST, 8, 1
+HASHING = threading.BoundedSemaphore(2)
 MIN_LENGTH = 10           # for a password the admin picks (Settings, or --reset-password)
 # No look-alikes (0/O, 1/l/I) and no punctuation: the first password is often read off a terminal
 # and typed in by hand on another machine.
@@ -24,9 +31,17 @@ def generate_password(length: int = 16) -> str:
     return "".join(secrets.choice(ALPHABET) for _ in range(length))
 
 
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
+    if n > 2 ** 20 or r > 32 or p > 16:          # a hand-edited settings file can't ask for gigabytes
+        raise ValueError("scrypt cost out of range")
+    with HASHING:
+        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=dklen,
+                              maxmem=256 * r * n + 2 ** 20)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=N, r=R, p=P, dklen=32)
+    digest = _scrypt(password, salt, N, R, P, 32)
     return "scrypt${}${}${}${}${}".format(N, R, P, base64.b64encode(salt).decode(), base64.b64encode(digest).decode())
 
 
@@ -35,11 +50,19 @@ def verify_password(password: str, stored: str) -> bool:
         algo, n, r, p, salt, digest = stored.split("$")
         if algo != "scrypt":
             return False
-        calc = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
-                              dklen=len(base64.b64decode(digest)))
+        calc = _scrypt(password, base64.b64decode(salt), int(n), int(r), int(p), len(base64.b64decode(digest)))
         return hmac.compare_digest(calc, base64.b64decode(digest))
     except (ValueError, TypeError):
         return False
+
+
+def needs_rehash(stored: str) -> bool:
+    """True when a hash was made with less work than hash_password does today."""
+    try:
+        algo, n, r, p, _salt, _digest = stored.split("$")
+        return algo != "scrypt" or int(n) < N or int(r) < R or int(p) < P
+    except ValueError:
+        return True
 
 
 def same(a: str, b: str) -> bool:
@@ -101,9 +124,11 @@ def initial_password_file(store: Store) -> Path:
 
 def _write_initial(store: Store, user: str, password: str) -> None:
     path = initial_password_file(store)
-    path.write_text(f"GPU Shepherd first login\nuser: {user}\npassword: {password}\n"
-                    "Change it under Settings; this file is deleted when you do.\n", encoding="utf-8")
-    os.chmod(path, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)    # never readable by others, even briefly
+    os.fchmod(fd, 0o600)                                                 # an older file keeps its mode otherwise
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(f"GPU Shepherd first login\nuser: {user}\npassword: {password}\n"
+                "Change it under Settings; this file is deleted when you do.\n")
 
 
 def ensure_admin(store: Store) -> str | None:
@@ -172,3 +197,51 @@ def new_api_token(store: Store) -> str:
 
 def check_api_token(store: Store, presented: str) -> bool:
     return bool(presented) and hmac.compare_digest(presented.encode(), api_token(store).encode())
+
+
+# --------------------------------------------------------------------------- agent token
+# A second token for AI agents (the MCP server, mcp.py): it is accepted only by /api/v1/mcp, whose
+# tools leave out passwords, folders, updates' branch, power and deleting. Only its SHA-256 is kept
+# (the token is random, so a plain hash is enough), and it is shown once, when it is made.
+
+def agent_token_file(store: Store) -> Path:
+    return store.root / "agent-token.sha256"
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def has_agent_token(store: Store) -> bool:
+    return agent_token_file(store).is_file()
+
+
+def new_agent_token(store: Store) -> str:
+    """Make the agent token (replacing any earlier one) and return it; only its hash is kept."""
+    token = "gsa-" + secrets.token_urlsafe(32)
+    path = agent_token_file(store)
+    tmp = path.with_name(".agent-token.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(_digest(token) + "\n")
+    tmp.replace(path)
+    return token
+
+
+def remove_agent_token(store: Store) -> bool:
+    """Forget the agent token; True if there was one."""
+    try:
+        agent_token_file(store).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def check_agent_token(store: Store, presented: str) -> bool:
+    if not presented.startswith("gsa-"):
+        return False
+    try:
+        kept = agent_token_file(store).read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return bool(kept) and hmac.compare_digest(_digest(presented).encode(), kept.encode())

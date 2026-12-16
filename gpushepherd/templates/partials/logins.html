@@ -4,7 +4,7 @@
   {% if error %}<div class="error-box">{{ error }}</div>{% endif %}
   {% if result %}<div class="flash"><p style="margin:0 0 6px">{{ result[0] }}</p>
     <p style="margin:0">New password: <span class="mono" style="word-break:break-all;user-select:all">{{ result[1] }}</span>
-      <button type="button" class="small" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.dataset.pw)" data-pw="{{ result[1] }}">Copy</button></p>
+      <button type="button" class="small" data-copy="{{ result[1] }}">Copy</button></p>
     <p class="muted small" style="margin:6px 0 0">This is shown once. Save it now.</p></div>{% endif %}
   <p>{{ info.name }} keeps its logins in {{ info.where }}.</p>
   {% if info.status %}<p class="muted">{{ info.status }}</p>{% endif %}

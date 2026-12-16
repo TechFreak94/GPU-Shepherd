@@ -83,12 +83,24 @@ def host_path(inst: Instance, inside: str) -> Path | None:
     return None
 
 
+_FIRST_PART = re.compile(r"^(.*)-00001-of-(\d{5})\.gguf$", re.I)
+
+
 def file_size(inst: Instance, inside: str) -> int:
+    """Bytes of a model file. The first part of a split model (x-00001-of-00003.gguf) counts every
+    part: the parts that are there are summed, so a half-finished download counts what it has."""
     p = host_path(inst, inside) if inside else None
-    try:
-        return p.stat().st_size if p else 0
-    except OSError:
+    if not p:
         return 0
+    m = _FIRST_PART.match(p.name)
+    parts = [p.with_name(f"{m.group(1)}-{n:05d}-of-{m.group(2)}.gguf") for n in range(1, int(m.group(2)) + 1)] if m else [p]
+    total = 0
+    for part in parts:
+        try:
+            total += part.stat().st_size
+        except OSError:
+            pass
+    return total
 
 
 def model_size(inst: Instance, m: CatalogModel) -> int:

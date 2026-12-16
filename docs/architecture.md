@@ -19,6 +19,7 @@ AI agent ── MCP ─> mcp.py (/api/v1/mcp) ─ in-process ─> api.py        
                       ├─ instance_templates.py   the App Center's apps and what they build (pure)
                       ├─ model_library.py   suggested models, whether they fit, their settings (pure)
                       ├─ hf_models.py  models trending on Hugging Face that fit this machine (daily, cached)
+                      ├─ suggested_list.py   the newest suggested models list, fetched daily from GitHub (cached)
                       ├─ downloads.py  fetches suggested models in a helper container (curl)
                       ├─ jobs.py       one change at a time, in a background thread, with a log
                       ├─ drain.py      wait for running work (chats, queued images) before a stop
@@ -35,9 +36,11 @@ AI agent ── MCP ─> mcp.py (/api/v1/mcp) ─ in-process ─> api.py        
                       ├─ host.py       host CPU and memory from /proc
                       ├─ logins.py     apps' accounts: read them, scripts that set a new password (pure)
                       ├─ credits.py    open-source projects and licenses for the Credits dialog
-                      ├─ auth.py       scrypt password hashing, first-run password, API token
+                      ├─ auth.py       scrypt password hashing, first-run password, API token, agent token (hash only)
                       ├─ updates.py    update status, steps and requests, shared with update.sh on the host
+                      ├─ os_updates.py the host's operating system updates (apt) and the NVIDIA driver hold: status and requests, shared with update.sh
                       ├─ gpu_unlock.py experimental tensor unlock: status and requests, shared with gpu-unlock.sh on the host
+                      ├─ nvdriver.py   experimental community NVIDIA driver: status and requests, shared with nvdriver.sh on the host
                       └─ changelog.py  reads CHANGELOG.md, compares versions
 ```
 
@@ -54,6 +57,11 @@ AI agent ── MCP ─> mcp.py (/api/v1/mcp) ─ in-process ─> api.py        
   what is running.
 - **Plan, show, then act.** `scheduler.plan()` is pure and fully unit-tested. The UI shows the
   plan when it touches anything besides the instance you clicked; `engine.execute()` carries it out.
+- **Each kind of GPU is planned on its own, except a mixed server.** The planner runs once for NVIDIA and
+  once for AMD GPUs. An Omni-Swap on both kinds (`gpu.vendor: mixed`, fixed GPUs of each) is planned in
+  each pass as a fixed app on that kind's GPUs; if either pass can't give it its GPUs it gets none, and the
+  passes run again without it. `connectors/llamaswap.py` then starts each model through a generated
+  `vk-order.sh` that puts the main GPU first and, for MoE models, places the experts on the other GPUs.
 - **Containers are disposable.** GPU assignments are fixed at container creation (Docker device
   requests), so a change of GPUs means re-creating the container. All state lives in mounted
   folders. Containers carry labels: `gpushepherd.instance`, `gpushepherd.gpus`,
@@ -106,7 +114,7 @@ without needing git) so the dashboard knows exactly what is running.
 The app and `update.sh` share only files in `<data dir>/update/`: `status.json` (written by every
 check or update and at each step of one: commits behind, their subjects, local edits, state, step,
 the clone's and the remote's version), `request` (written by the app: `check` or `update`),
-`log.txt`, `changelog.md` (the remote's newest `CHANGELOG.md`) and, for a few seconds,
+`log.txt`, `driver.json` (the loaded and installed NVIDIA driver versions, and whether automatic driver updates are held), `changelog.md` (the remote's newest `CHANGELOG.md`) and, for a few seconds,
 `credentials` (a GitHub token from Settings, which `update.sh` moves into the clone's `.git`
 folder and passes to git through its `store` credential helper). The dashboard's Updates dialog
 polls while a check or update runs, so it shows each step and carries on across the restart. The optional systemd units from
@@ -115,8 +123,9 @@ polls while a check or update runs, so it shows each step and carries on across 
 is reported on the dashboard as "the update service isn't running".
 
 The experimental tensor unlock works the same way with `gpu-unlock.sh` and `<data dir>/gpu-unlock/`
-(`status.json`, `request`, `log.txt`; `gpu_unlock.py` is the app's side). Its own path unit is installed
-with the update units, and `update.sh` refreshes it on every update. The script keeps its safety state
+(`status.json`, `request`, `log.txt`; `gpu_unlock.py` is the app's side), and the community NVIDIA driver
+with `nvdriver.sh` and `<data dir>/nvdriver/` (`nvdriver.py`). Each has its own path unit, installed
+with the update units and refreshed by `update.sh` on every update. The scripts keep their safety state
 (the 10-minute first-boot check and the automatic turn-off) on the host, outside the data folder.
 
 Recovery: before an update, `update.sh` tags the running image `gpu-shepherd:previous` and tars
