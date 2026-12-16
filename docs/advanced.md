@@ -35,14 +35,14 @@ gpu.mode=elastic`, `gpu-shepherd models set <server> <model> ctx_size=65536` and
 
 | Field | YAML | What it does |
 |---|---|---|
-| Kind of GPU | `gpu.vendor` | `nvidia` (CUDA, the default), `amd` (Vulkan, or ROCm) or `mixed`. Each of the first two is planned on its own: an app only gets GPUs of its kind. `mixed` (a Llama Swap server only, shown as *NVIDIA + AMD together*) is fixed on GPUs of both kinds, so it needs at least one of each; see [NVIDIA and AMD together](#nvidia-and-amd-together). AMD support is experimental and untried on real cards. |
+| Kind of GPU | `gpu.vendor` | `nvidia` (CUDA, the default), `amd` (Vulkan, or ROCm) or `mixed`. Each of the first two is planned on its own: an app only gets GPUs of its kind. `mixed` (an Omni-Swap server only, shown as *NVIDIA + AMD together*) is fixed on GPUs of both kinds, so it needs at least one of each; see [NVIDIA and AMD together](#nvidia-and-amd-together). AMD support is experimental and untried on real cards. |
 | GPU use | `gpu.mode` | `none`: no GPU. `fixed`: always exactly the GPUs listed. `elastic`: needs at least *Minimum GPUs*, takes every free GPU up to *Maximum GPUs* (a Llama Swap server: only as many as its models can use), and gives them back when something else needs one. |
 | Use GPUs / Preferred GPUs | `gpu.gpus` | Fixed: the GPUs it always uses (by `nvidia-smi` index; AMD GPUs are numbered from 100, shown as *AMD GPU 0*, *AMD GPU 1*...). Elastic: optional, the GPUs it takes first when it has a choice. |
 | Main GPU | `gpu.primary_gpu` | `mixed` only: the NVIDIA GPU that keeps a model's layers and context. Empty = the first NVIDIA GPU in *Use GPUs*. |
 | Minimum GPUs | `gpu.min_gpus` | Elastic only. Fewer than this and it can't start. |
 | Maximum GPUs | `gpu.max_gpus` | Elastic only. `0` = no limit. `1` makes "one GPU, whichever is free". |
 | Priority (0-100) | `gpu.priority` | When there aren't enough GPUs, higher priority keeps theirs and lower ones are moved or stopped (after you confirm). The instance you are starting always wins. The **Priority** page shows every app that uses a GPU in this order and moves them up or down (it renumbers them from 100 down); changing it never restarts anything. Command: `priority`; API: `/api/v1/priority`. |
-| Run on the CPU when no GPU is free | `gpu.cpu_fallback` | Elastic only. Instead of being stopped when it loses its GPUs, it keeps running without one (a Llama Swap server runs its models on the CPU, slower) and moves back onto a GPU when one is free. On by default for Llama Swap servers. |
+| Run on the CPU when no GPU is free | `gpu.cpu_fallback` | Elastic only. Instead of being stopped when it loses its GPUs, it keeps running without one (a Llama Swap server runs its models on the CPU, slower) and moves back onto a GPU when one is free. On by default for Llama Swap model servers. |
 | Video memory budget (GB) | `gpu.vram_gb` | Elastic with a maximum of 1 only. Apps with a budget share a GPU, as many as fit in its memory (a Llama Swap server also fits its models into the budget). `0` = a GPU of its own. |
 
 ![The Priority page: who keeps their GPUs when there are not enough](screenshots/priority.png)
@@ -53,13 +53,17 @@ of 1; Llama Swap servers that split a model across GPUs are elastic with no maxi
 servers get their GPUs first, so chat works after a reboot even when one GPU can't hold every app.
 
 AMD GPUs reach a container as their `/dev/dri` render nodes, which Vulkan needs, so a built-in graphics
-chip is left alone. A ROCm image also needs `/dev/kfd`: add it under *Devices* (`devices`, host device
-paths passed in as they are, in the editor's Advanced section). Don't list GPUs there; pick them under GPUs.
+chip is left alone. A ROCm image (ROCm-Swap) also needs `/dev/kfd`, which GPU Shepherd adds for it, and
+it picks each model's GPUs with `HIP_VISIBLE_DEVICES`. For another ROCm image, add `/dev/kfd` under *Devices*
+(`devices`, host device paths passed in as they are, in the editor's Advanced section). Don't list GPUs there; pick
+them under GPUs. Which cards ROCm supports is a fixed list of architectures (gfx908, gfx90a, gfx942, gfx1030,
+gfx1100 to gfx1102, gfx1150, gfx1151, gfx1200 and gfx1201), read from the amdgpu driver's compute topology
+(`/sys/class/kfd/kfd/topology`); older cards such as the RX 580 need Vulkan-Swap.
 
 #### NVIDIA and AMD together
 
 Experimental, untried on real GPUs. A Llama Swap server with *Kind of GPU* `mixed` (the App Center's
-*Llama Swap (NVIDIA + AMD)*) runs llama.cpp's Vulkan build, which sees NVIDIA and AMD cards in one model.
+*Omni-Swap*) runs llama.cpp's Vulkan build, which sees NVIDIA and AMD cards in one model.
 It always has every GPU it was set up with, so other apps can't use them while it runs. The *Main GPU* (an
 NVIDIA one) comes first: a model's layers and context stay there. A **MoE** model also has its experts
 placed on the other GPUs, where they run in place, so only small results cross between the cards and the
@@ -272,7 +276,7 @@ writes the files as the folder's owner; GPU Shepherd itself only reads the folde
 where they stopped, so **Stop** and starting again (or a restart of GPU Shepherd) loses nothing. The
 progress bar needs GPU Shepherd to see the models folder at the same path, as `install.sh` sets up.
 
-A model file picked in the Llama Swap's install form that is one of these gets the same settings,
+A model file picked in a Llama Swap server's install form that is one of these gets the same settings,
 and is downloaded when you install.
 
 A suggested mixture-of-experts model is added without a fixed GPU / RAM split: as it loads,
@@ -495,9 +499,10 @@ servers, the models you picked), so every field above can be changed afterwards.
 | vLLM | the GPUs you pick (fixed count) | `vllm/vllm-openai` serving one Hugging Face model as `chat`, downloaded on first start into the models folder's `huggingface/` subfolder, a fresh `VLLM_API_KEY`, and 8 GB of shared memory for splitting a model across GPUs. It keeps the model in GPU memory only (no system RAM) and the GPU count it was installed with: install it again with another count to change it. Needs driver 580 or newer. |
 | SillyTavern | none | `ghcr.io/sillytavern/sillytavern` with `config`, `data`, `plugins` and `extensions` in its app data folder, a user name and password you choose (basic authentication, so it can be reached from other machines), and a connection to the model server (Chat Completion, Custom). *Make images with* picks a ComfyUI instance for its Image Generation extension (ComfyUI source, its default workflow, the checkpoint, size and steps, with interactive mode on so asking for a picture in the chat makes one). |
 | Open Notebook | none | `lfnovo/open_notebook` with its data in the app data folder, a password you choose, fresh `SURREAL_PASS` and `OPEN_NOTEBOOK_ENCRYPTION_KEY` secrets, and its database: a second instance `<id>-surrealdb` (`surrealdb/surrealdb`, no port on the host) that it *starts with*. |
-| Llama Swap (NVIDIA + AMD) | every NVIDIA and AMD GPU (fixed; the first NVIDIA one is the main GPU) | The same `:vulkan` image on both kinds at once, with the same chat, coding and embeddings slots (f16 KV cache). A MoE model keeps its layers and context on the main GPU and its experts on the AMD GPUs (see [NVIDIA and AMD together](#nvidia-and-amd-together)). Experimental; needs an NVIDIA GPU and an AMD one. |
-| Llama Swap (Vulkan) | every free AMD GPU (elastic, no maximum) | llama-swap's `:vulkan` image (llama.cpp's Vulkan build, no ROCm), tuned for several 8 GB cards such as the RX 580: models split layer by layer, 16K context for chat, f16 KV cache. Experimental, untried on real AMD GPUs; an `amdgpu` driver is needed. Otherwise as the Llama Swap below. |
-| Llama Swap | every free GPU (elastic, no maximum) | llama-swap image, models folder at `/models` (read-only), and the models you pick: a chat model named `chat` (32K context), a coding model named `coder` (64K context, lower temperature) and an embeddings model named `embed` (8K context, on the CPU, kept loaded beside the others). Each is optional, and one chat file can be both `chat` and `coder`. A [suggested model](#suggested-models) gets its makers' settings and is downloaded if it isn't there yet. |
+| Omni-Swap | every NVIDIA and AMD GPU (fixed; the first NVIDIA one is the main GPU) | The same `:vulkan` image on both kinds at once, with the same chat, coding and embeddings slots (f16 KV cache). A MoE model keeps its layers and context on the main GPU and its experts on the AMD GPUs (see [NVIDIA and AMD together](#nvidia-and-amd-together)). Experimental; needs an NVIDIA GPU and an AMD one. |
+| Vulkan-Swap | every free AMD GPU (elastic, no maximum) | llama-swap's `:vulkan` image (llama.cpp's Vulkan build, no ROCm), tuned for several 8 GB cards such as the RX 580: models split layer by layer, 16K context for chat, f16 KV cache. Experimental, untried on real AMD GPUs; an `amdgpu` driver is needed. Otherwise as CUDA-Swap below. |
+| ROCm-Swap | every free AMD GPU (elastic, no maximum) | llama-swap's `:rocm` image (llama.cpp's ROCm build) for newer AMD cards that ROCm supports: RX 6800/6900, RX 7000 and 9000 series (including the Strix APUs) and Instinct. GPU Shepherd gives it `/dev/kfd` and the GPUs' render nodes and picks each model's GPUs with `HIP_VISIBLE_DEVICES`. The same chat, coding and embeddings slots as CUDA-Swap (32K and 64K context, 8-bit KV cache). Experimental, untried on real AMD GPUs; the installer picks it when every AMD GPU is supported, and Vulkan-Swap otherwise. Otherwise as CUDA-Swap below. |
+| CUDA-Swap | every free NVIDIA GPU (elastic, no maximum) | llama-swap's `:cuda` image, models folder at `/models` (read-only), and the models you pick: a chat model named `chat` (32K context), a coding model named `coder` (64K context, lower temperature) and an embeddings model named `embed` (8K context, on the CPU, kept loaded beside the others). Each is optional, and one chat file can be both `chat` and `coder`. A [suggested model](#suggested-models) gets its makers' settings and is downloaded if it isn't there yet. |
 | ComfyUI | one free GPU (elastic, maximum 1), priority 60 so it outranks model servers | models from the models folder's `comfyui/` subfolder; `custom_nodes`, `input`, `output`, `user` and cache in its app data folder |
 | Open WebUI | none | connection to a model server you pick (address and API key), and image generation through a ComfyUI instance if you pick one (*Make images with*): a text-to-image and an image-to-image workflow with their node maps, so chats make pictures and edit the one you attach or the last one it made, the size and steps, prompts sent as written (`ENABLE_IMAGE_PROMPT_GENERATION=false`, so the chat model doesn't rewrite them), and a checkpoint taken from the ComfyUI models folder's `comfyui/checkpoints/` (an SDXL one first; add a Stable Diffusion 1.5 or XL checkpoint file there first). A model that isn't one checkpoint file (a diffusion model with its own text encoder and VAE) needs a workflow of your own: export it from ComfyUI in API format as `generate.json` (and `edit.json` for editing, else editing is off) in ComfyUI's app data folder, `user/open-webui/`, each with Open WebUI's node map beside it (`generate-nodes.json`, `edit-nodes.json`: a list of `{"type": "prompt", "key": "text", "node_ids": ["6"]}` entries for prompt, model, width, height, steps, seed...). The model, size and steps come from the nodes the map names, and an app update switches Open WebUI to them. Open WebUI reads the image settings only until they are first saved, so an Open WebUI installed earlier is offered this as an app update (the *App updates* banner), which also sets the running Open WebUI through its API; its card's *Pictures* button sends a running Open WebUI these settings again (for one that was stopped when the update was applied). When that server has an embeddings model, documents are embedded by it (`RAG_EMBEDDING_ENGINE=openai`, `RAG_OPENAI_API_BASE_URL`, `RAG_OPENAI_API_KEY`, `RAG_EMBEDDING_MODEL`) instead of on Open WebUI's own CPU model, split for long documents (`CHUNK_SIZE` 1500, `CHUNK_OVERLAP` 200, `RAG_TOP_K` 8) and with Qwen3 Embedding's query instruction (`RAG_EMBEDDING_QUERY_PREFIX`). Open WebUI only reads these at its first start; later they are in its Admin Panel › Documents. *Voice with* picks a Speaches instance for speech to text and text to speech (`AUDIO_STT_*`, `AUDIO_TTS_*` with engine `openai`). |
 | LibreChat | none | `librechat/librechat`, plus its database: a second instance `<id>-mongodb` (`mongo:8.0`, no port on the host, data in the app data folder's `mongodb/`) that it *starts with*. Fresh secrets (`CREDS_KEY`, `CREDS_IV`, `JWT_SECRET`, `JWT_REFRESH_SECRET`), `MONGO_URI`, sign-ups on, cookies that work over plain http (`SESSION_COOKIE_SECURE=false`), and a `librechat.yaml` in its app data folder with one endpoint, *Local models*, whose address and key are `LLM_BASE_URL` and `LLM_API_KEY` in its environment. Images, uploads and logs go to its app data folder. |
@@ -509,7 +514,7 @@ servers, the models you picked), so every field above can be changed afterwards.
 | OpenCode | none | `ghcr.io/anomalyco/opencode` (`web` on port 4096) behind a user name and password you choose, with `config`, `data` and a `workspace/` folder (its projects) in the app data folder, and the model server set up as its provider *Local models* in `config/opencode.json`, preferring the server's coding model. Each model and auto tag is listed with a context limit a tenth below the server's, so OpenCode compacts a long session before the server runs out of room; an app update refreshes the list when the server's models change. Its agent runs commands inside its container, so keep its port off the internet. |
 | Hermes Agent | none | `gateway run` with its dashboard on port 9119 behind a user name and password you choose; the model server it thinks with (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `HERMES_MODEL`, plus a first `config.yaml` in its data folder); optionally Home Assistant (`HASS_URL`, `HASS_TOKEN`). The model's context size goes in `config.yaml` too (`model.context_length`, a tenth below the server's). Its data folder is made for the user Hermes runs as (10000), and it runs without Docker's init, because its dashboard needs the image's own init. |
 
-![Installing the Llama Swap: suggested models for each name, best fit first](screenshots/llm-install-models.png)
+![Installing CUDA-Swap: suggested models for each name, best fit first](screenshots/llm-install-models.png)
 
 ![The App Center's chat and agent apps](screenshots/app-store-chat.png)
 
@@ -542,7 +547,7 @@ afterwards repeat:
 
 ### Logins
 
-The Llama Swap's own page asks for a user name and password when opened in a browser: type any
+A Llama Swap server's own page asks for a user name and password when opened in a browser: type any
 user name and its API key as the password. **Logins** on its card shows that key (it is also on its
 Models page, under Server settings, where *Generate a new key* changes it).
 
@@ -562,10 +567,10 @@ auth key set and a fixed public address before it starts) or Odysseus (its model
 be added inside the app); install those with *Any Docker image* or Docker Compose.
 
 Every app that uses a model server (Open WebUI, Hermes Agent, OpenCode, LibreChat, AnythingLLM, Langflow,
-SillyTavern and Open Notebook) can also install a new Llama Swap alongside itself
-(*A new Llama Swap, installed with it*), with a chat model you pick from the models folder.
+SillyTavern and Open Notebook) can also install a new CUDA-Swap alongside itself
+(*A new CUDA-Swap, installed with it*), with a chat model you pick from the models folder.
 It is offered first when there is no model server yet, and the install page says so, with an
-*Install a Llama Swap server first* button: that installs the Llama Swap and then comes back to the app,
+*Install CUDA-Swap first* button (with one for each other model server): that installs it and then comes back to the app,
 already connected to it.
 
 Automatic setup also picks a free ID and port. The GPU question can pin an instance to one GPU instead (a fixed

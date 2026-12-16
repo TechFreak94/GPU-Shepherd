@@ -1,5 +1,5 @@
 # Model catalogue for the "llm" instance on AMD GPUs only (the installer picks this over
-# catalogs/llm.yaml). The same models, set up as the Llama Swap (Vulkan) sets them up for 8 GB cards:
+# catalogs/llm.yaml). The same models, set up as Vulkan-Swap sets them up for 8 GB cards:
 # 16K tokens of context and an f16 KV cache, which needs no flash attention (cards without matrix
 # cores, such as Polaris, run that slowly, and a quantised cache can't do without it).
 instance_id: llm

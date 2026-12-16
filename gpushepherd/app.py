@@ -645,7 +645,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             return {"kind": "llama-swap", "image": "ghcr.io/mostlygeek/llama-swap:cuda", "ports": "8080:8080",
                     "gpu_mode": "elastic", "min_gpus": 1, "max_gpus": 0, "priority": 50, "open_path": "/ui",
                     "cpu_fallback": True,
-                    "volumes": "/srv/models:/models:ro", "name": "Llama Swap", "id": "llm",
+                    "volumes": "/srv/models:/models:ro", "name": "CUDA-Swap", "id": "llm",
                     "drain_check": "auto", "drain_timeout": 600, "drain_on_timeout": "stop"}
         return {"kind": "container", "gpu_mode": "none", "min_gpus": 1, "max_gpus": 0, "priority": 50, "open_path": "/",
                 "drain_check": "auto", "drain_timeout": 600, "drain_on_timeout": "stop"}
@@ -732,7 +732,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             t = tpl.get(key)
         except ConfigError as err:
             return RedirectResponse(with_msg("/apps", str(err)), status_code=303)
-        if t.key != key:                      # renamed app (the chat and coding servers are one Llama Swap now)
+        if t.key != key:                      # renamed app (the chat and coding servers are one app now)
             return RedirectResponse(f"/apps/{t.key}" + ("?mode=manual" if mode == "manual" else ""), status_code=303)
         if mode != "manual":
             _, f, m = svc.app_defaults(key)

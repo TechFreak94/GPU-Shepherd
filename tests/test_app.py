@@ -592,7 +592,7 @@ def test_app_store_installs_a_model_server_too(stack, tmp_path_factory):
                "hass_url": "http://ha.lan:8123", "hass_token": "tok", "action": "create"}
     r = client.post("/instances/guided", headers=HX, data=answers)
     assert "at least 8 characters" in r.text and not (data / "instances" / "llm.yaml").exists()
-    assert "A new Llama Swap" in r.text           # no half-made server in the list
+    assert "A new CUDA-Swap" in r.text           # no half-made server in the list
 
     r = client.post("/instances/guided", headers=HX, data=answers | {"password": "long-enough-pw"})
     assert r.status_code == 204, re.findall(r"error-box.*?</div>", r.text)

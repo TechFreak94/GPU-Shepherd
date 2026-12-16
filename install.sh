@@ -321,9 +321,9 @@ if [ "$HAS_DOCKER" -eq 1 ] && docker info 2>/dev/null | grep -qi 'runtimes:.*nvi
 if [ "$HAS_DOCKER" -eq 1 ] && docker_desktop; then HAS_CTK=1; HAS_RUNTIME=1; fi
 if have curl; then HAS_CURL=1; fi
 if [ -f "$HERE/compose.yaml" ]; then HAS_COMPOSE_FILE=1; fi
-# AMD GPUs the amdgpu driver runs (GPU Shepherd gives them to apps through Vulkan; experimental),
+# AMD GPUs the amdgpu driver runs (GPU Shepherd gives them to apps through Vulkan or ROCm; experimental),
 # and whether there is any NVIDIA GPU at all. A machine with AMD GPUs only needs nothing from NVIDIA.
-# The GPUs also decide which Llama Swap a preset gets (preset_variant).
+# The GPUs also decide which model server a preset gets (preset_variant).
 AMD_GPUS=0; HAS_NVIDIA_HW=0; AMD_ONLY=0
 for d in /sys/class/drm/card[0-9]*; do
     if [ "$(cat "$d/device/vendor" 2>/dev/null)" = 0x1002 ] && [ -r "$d/device/mem_info_vram_total" ]; then

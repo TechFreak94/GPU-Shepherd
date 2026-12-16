@@ -1,5 +1,5 @@
 # Model catalogue for the "llm" instance on NVIDIA and AMD GPUs together (the installer picks this
-# over catalogs/llm.yaml). The same models, with an f16 KV cache as the Llama Swap (NVIDIA + AMD)
+# over catalogs/llm.yaml). The same models, with an f16 KV cache as Omni-Swap
 # sets them up: it needs no flash attention, which older AMD cards run slowly over Vulkan.
 instance_id: llm
 api_key: sk-demo-0000000000000000000000000000000000000000

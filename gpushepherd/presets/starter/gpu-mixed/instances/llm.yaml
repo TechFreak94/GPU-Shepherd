@@ -1,5 +1,5 @@
-# The Llama Swap on a machine with NVIDIA and AMD GPUs (the installer picks this over
-# instances/llm.yaml): the App Center's Omni-Swap, experimental. llama.cpp's Vulkan
+# Omni-Swap on a machine with NVIDIA and AMD GPUs (the installer picks this over
+# instances/llm.yaml), the same as the App Center's, experimental. llama.cpp's Vulkan
 # build runs both kinds in one model: the NVIDIA GPU (the main GPU) keeps the context, a MoE model's
 # experts go to the AMD GPUs, and other models split across every GPU layer by layer.
 # It always has its GPUs while it runs. The installer fills in "gpus" with the machine's first

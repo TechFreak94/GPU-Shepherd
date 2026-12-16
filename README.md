@@ -3,7 +3,7 @@
 # GPU Shepherd
 
 A small web dashboard that runs your self-hosted AI containers and **shares the GPUs between them
-automatically**. Start ComfyUI and your Llama Swap moves to the other GPU; stop it and the LLM
+automatically**. Start ComfyUI and your model server (a Llama Swap) moves to the other GPU; stop it and the LLM
 gets both. Everything is configured from the browser - no compose files to edit.
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -33,8 +33,8 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
 
 ## Features
 
-- **App Center**: install a Llama Swap server (with a chat model, a coding model, an embeddings model for
-  chatting with your documents, or any mix; a Vulkan build covers AMD GPUs, and an experimental one runs on NVIDIA and AMD GPUs together), Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
+- **App Center**: install a Llama Swap model server (with a chat model, a coding model, an embeddings model for
+  chatting with your documents, or any mix): CUDA-Swap for NVIDIA GPUs, Vulkan-Swap and the experimental ROCm-Swap for AMD GPUs, and the experimental Omni-Swap for NVIDIA and AMD GPUs together, Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
   Hermes Agent, OpenCode, SillyTavern, Open Notebook, Langflow (marked *Experimental*), ComfyUI, InvokeAI or
   Speaches (speech to text and text to speech, which Open WebUI can use for voice). Open WebUI
   and SillyTavern can make pictures with a ComfyUI you pick (Open WebUI edits them too). Apps that need a helper container get it too:
@@ -60,7 +60,7 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   An experimental **tensor unlock** (Settings) can speed up image generation on GeForce RTX cards by
   30-55%; see [Tensor unlock](docs/advanced.md#tensor-unlock). Another experimental setting can swap in
   the community [NVIDIA driver](docs/advanced.md#community-nvidia-driver).
-- **NVIDIA and AMD together** (experimental): the *Llama Swap (NVIDIA + AMD)* app runs one model server on
+- **NVIDIA and AMD together** (experimental): the *Omni-Swap* app runs one model server on
   an NVIDIA GPU and AMD GPUs at once through llama.cpp's Vulkan build. The NVIDIA GPU is the main one: it
   keeps a model's layers and context, and a MoE model's experts run on the AMD GPUs, so the cards' memory
   adds up; see [NVIDIA and AMD together](docs/advanced.md#nvidia-and-amd-together).
@@ -212,7 +212,7 @@ installer's output, `nvidia-smi` and your distro; leave out passwords and tokens
 | CPU | x86-64, 4 cores |
 | RAM | 32 GB (64 GB recommended for the largest models, which keep most of their layers in system RAM) |
 | Storage | 128 GB free for models and app data; an SSD is highly preferred |
-| GPU | 1 or more discrete NVIDIA GPUs, GeForce GTX 1070 or newer (Pascal, compute capability 6.1+). AMD GPUs (RX 400 series or newer, amdgpu driver) work through Vulkan, experimentally, alone or beside NVIDIA ones |
+| GPU | 1 or more discrete NVIDIA GPUs, GeForce GTX 1070 or newer (Pascal, compute capability 6.1+). AMD GPUs (RX 400 series or newer, amdgpu driver) work experimentally, alone or beside NVIDIA ones (Vulkan-Swap on any of them, ROCm-Swap on newer ones) |
 
 Less may run, but isn't supported: with under 32 GB of RAM, plan on models that fit in GPU memory.
 
@@ -236,7 +236,7 @@ git clone https://github.com/TechFreak94/GPU-Shepherd.git gpu-shepherd && cd gpu
 The installer shows what the machine already has (driver, GPUs, Docker, NVIDIA Container Toolkit,
 RAM), asks a few questions with defaults (models folder, port, settings folder), and changes
 nothing until you confirm the plan. On the first run it offers a [preset](gpushepherd/presets),
-such as `starter` (a Llama Swap server, ComfyUI and Open WebUI for any 8+ GB GPU), and to download its
+such as `starter` (a model server, ComfyUI and Open WebUI for any 8+ GB GPU; the installer picks the model server that fits your GPUs), and to download its
 models. Nothing in a preset starts until you press Start. At the end it prints the address and the
 first login.
 
@@ -332,18 +332,18 @@ Containers only ever see the GPUs they were given (Docker device requests), so a
 no `CUDA_VISIBLE_DEVICES` tricks. Moving an instance re-creates its container; its data lives in
 the folders you mounted, so nothing is lost.
 
-Example with two GPUs - ComfyUI *fixed GPU 0, priority 80*, Llama Swap *elastic 1+, priority 50*:
+Example with two GPUs - ComfyUI *fixed GPU 0, priority 80*, CUDA-Swap *elastic 1+, priority 50*:
 
-| Action | ComfyUI | Llama Swap |
+| Action | ComfyUI | CUDA-Swap |
 |---|---|---|
 | Start the LLM | - | GPUs 0,1 |
 | Start ComfyUI | GPU 0 | restarted on GPU 1 |
 | Stop ComfyUI | stopped | restarted on GPUs 0,1 |
 
-With a single GPU the same settings make them take turns: starting ComfyUI moves Llama Swap to
+With a single GPU the same settings make them take turns: starting ComfyUI moves CUDA-Swap to
 the CPU (it keeps answering, slower) until ComfyUI stops. Apps given a video memory budget can
 instead share one GPU, as many as fit ([GPU settings](docs/advanced.md#gpus)). A second ComfyUI *fixed GPU 1,
-priority 40* would stop the Llama Swap when started (you are asked first), and starting the LLM
+priority 40* would stop CUDA-Swap when started (you are asked first), and starting the LLM
 again stops it, since the LLM has the higher priority.
 
 ### Letting running work finish
@@ -437,7 +437,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and
 - Import an existing `docker compose` project as instances.
 - Scheduled actions (e.g. give the LLM every GPU overnight).
 - Live log streaming, Prometheus metrics, multiple users.
-- Tested AMD support, also together with NVIDIA (it exists, but only through Vulkan and untried on real cards), ROCm images, and multi-host support.
+- Tested AMD support, also together with NVIDIA (it exists, through Vulkan and ROCm, but is untried on real cards), and multi-host support.
 
 ## License
 

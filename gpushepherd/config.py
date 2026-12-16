@@ -108,7 +108,7 @@ class GpuPolicy(BaseModel):
     vram_gb       one-GPU elastic only: the most video memory it uses. Instances with a budget can
                   share a GPU, as many as fit in its memory; 0 = it needs a GPU of its own
     vendor        which kind of GPU it runs on: nvidia (CUDA) or amd (Vulkan, or ROCm). Each kind
-                  is planned on its own: an app only ever gets GPUs of its kind. mixed: a Llama Swap
+                  is planned on its own: an app only ever gets GPUs of its kind. mixed: an Omni-Swap
                   on both kinds at once (Vulkan), with fixed GPUs of both kinds
     primary_gpu   mixed only: the NVIDIA GPU that keeps the models' attention layers and context;
                   None = the first NVIDIA GPU in `gpus`. The others hold MoE models' experts

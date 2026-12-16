@@ -42,7 +42,7 @@
         <select id="gpu_vendor" name="gpu_vendor">
           <option value="nvidia" {{ "selected" if (f.gpu_vendor or "nvidia") == "nvidia" }}>NVIDIA (CUDA)</option>
           <option value="amd" {{ "selected" if f.gpu_vendor == "amd" }}>AMD (Vulkan or ROCm)</option>
-          {% if f.kind == "llama-swap" or f.gpu_vendor == "mixed" %}<option value="mixed" {{ "selected" if f.gpu_vendor == "mixed" }}>NVIDIA + AMD together (Llama Swap on Vulkan)</option>{% endif %}
+          {% if f.kind == "llama-swap" or f.gpu_vendor == "mixed" %}<option value="mixed" {{ "selected" if f.gpu_vendor == "mixed" }}>NVIDIA + AMD together (Omni-Swap, on Vulkan)</option>{% endif %}
         </select>
         <div class="hint">The app only ever gets GPUs of this kind.{% if f.kind == "llama-swap" or f.gpu_vendor == "mixed" %} With NVIDIA + AMD together it gets the GPUs ticked below, which need both kinds.{% endif %} An AMD GPU comes with its /dev/dri render node, which Vulkan needs; ROCm images also need /dev/kfd under Advanced, Devices.</div></div>
       <div data-gpu-mode="fixed"><div data-gpu-vendor="mixed"><label for="primary_gpu">Main GPU</label>

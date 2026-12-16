@@ -7,7 +7,7 @@ folder and asks which one to use (or none); `--preset NAME` picks one up front, 
 
 | Preset | For | What it creates |
 |---|---|---|
-| [`starter`](starter) | any machine with one or more 8+ GB GPUs (ComfyUI needs NVIDIA) | Llama Swap (Qwen3.5 9B, Qwen3 Embedding), ComfyUI (SDXL), Open WebUI |
+| [`starter`](starter) | any machine with one or more 8+ GB GPUs (ComfyUI needs NVIDIA) | a model server (Qwen3.5 9B, Qwen3 Embedding; CUDA-Swap, or the one that fits your AMD GPUs), ComfyUI (SDXL), Open WebUI |
 
 Nothing in a preset starts by itself: the installer turns autostart off until you have tried it.
 
@@ -23,13 +23,14 @@ my-preset/
   appdata/...       starting files for the instances' folders, such as config files
   downloads.txt     model files to download (see below)
   NOTES.txt         printed at the end of the install; HOST becomes this machine's address
-  gpu-amd/          instances/ and catalogs/ files used instead of the ones of the same name on a
-                    machine with AMD GPUs only (e.g. a Vulkan Llama Swap)
+  gpu-rocm/         instances/ and catalogs/ files used instead of the ones of the same name on a
+                    machine with AMD GPUs only, all of them ones ROCm supports (e.g. ROCm-Swap)
+  gpu-amd/          the same, on a machine with other AMD GPUs only (e.g. Vulkan-Swap)
   gpu-mixed/        the same, on a machine with NVIDIA and AMD GPUs
 ```
 
 The installer (and the published image's first start) looks at the machine's GPUs: NVIDIA only uses
-the preset as it is, AMD only uses `gpu-amd/` where it has a file, NVIDIA and AMD together uses
+the preset as it is, AMD only uses `gpu-rocm/` when every AMD GPU is one ROCm supports and `gpu-amd/` otherwise (each only where it has a file), NVIDIA and AMD together uses
 `gpu-mixed/`. In `gpu-mixed/`, `gpus: [0, 100]` becomes the machine's first NVIDIA GPU and every AMD
 GPU (AMD GPUs are numbered from 100).
 
@@ -39,7 +40,7 @@ When the installer creates a preset it fills in these placeholders, in every tex
 |---|---|
 | `/srv/models` | the models folder chosen during the install |
 | `/opt/gpu-shepherd` | the settings folder |
-| `sk-demo-000...` and `REPLACE_WITH_LLM_API_KEY` | a new API key for the Llama Swap (the same everywhere) |
+| `sk-demo-000...` and `REPLACE_WITH_LLM_API_KEY` | a new API key for the model server (the same everywhere) |
 | `change-me-hermes-api-key`, `change-me-please` | a new API key and a new password |
 | `HERMES_UID/GID: "1000"` | the user who ran the installer |
 | `autostart: true` | `autostart: false` |

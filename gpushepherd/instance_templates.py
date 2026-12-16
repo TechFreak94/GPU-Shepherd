@@ -96,7 +96,7 @@ class Template:
     user: str | None = None                    # run as this user (uid:gid) instead of the image's own
     shm_size: str | None = None                # shared memory, for apps that split work across GPUs
     engine: str = ""                           # "vllm": a model server with its own install answers (see VLLM_*)
-    bundled_slot: str = "chat"                 # the model slot a Llama Swap installed alongside it fills
+    bundled_slot: str = "chat"                 # the model slot a CUDA-Swap installed alongside it fills
     own_init: bool = False                     # the image's entrypoint must be PID 1 (its own init, e.g. s6-overlay)
     cpu_ok: bool = False                       # a model server that keeps answering on the CPU (slower)
                                                # while an image app has the only GPU, instead of stopping
@@ -228,7 +228,7 @@ TEMPLATES: tuple[Template, ...] = (
         default_id="ollama", default_name="Ollama", description="Ollama model server",
         image="ollama/ollama:latest", container_port=11434, host_port=11434, gpu="all",
         # Ollama's own default context is 4K on GPUs under 24 GB, too short for agents (Hermes,
-        # OpenCode) and documents: the same 32K as the Llama Swap's chat model, with its 8-bit cache
+        # OpenCode) and documents: the same 32K as CUDA-Swap's chat model, with its 8-bit cache
         env={"OLLAMA_HOST": "0.0.0.0:11434", "OLLAMA_CONTEXT_LENGTH": "32768", "OLLAMA_FLASH_ATTENTION": "1",
              "OLLAMA_KV_CACHE_TYPE": "q8_0"},
         models_mount=("ollama", "/root/.ollama/models", False), cpu_ok=True,
@@ -238,7 +238,7 @@ TEMPLATES: tuple[Template, ...] = (
                       "tokens of context (under Edit). Apps that list the server's models (Open WebUI, "
                       "LibreChat) show every model you pull. It answers at http://this-machine:PORT, and has no login or "
                       "API key, so keep that port off the internet. Home Assistant 2026.8 or newer can use the "
-                      "Llama Swap through its llama.cpp integration instead.",
+                      "a Llama Swap server through its llama.cpp integration instead.",
         needs="An NVIDIA GPU", license="MIT", docs="https://docs.ollama.com"),
     Template(
         key="vllm", tag="Model Server", badge="vL", title="vLLM", group="Model servers", engine="vllm",
@@ -779,7 +779,7 @@ def companions(t: Template, inst: Instance) -> list[Instance]:
 
 def bundled_server(a: dict, m: Machine, appdata_root: str,
                    slot: str = BUNDLED_SLOT) -> tuple[Instance, Catalog] | None:
-    """The Llama Swap an app installs alongside itself when asked to (server = "new"),
+    """The CUDA-Swap an app installs alongside itself when asked to (server = "new"),
     built from the answers' models folder and model file, with its catalogue (and API key). Adds it
     to the machine, so the app's own build connects to it."""
     if str(a.get("server", "")) != NEW_SERVER:

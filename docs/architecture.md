@@ -58,7 +58,7 @@ AI agent ── MCP ─> mcp.py (/api/v1/mcp) ─ in-process ─> api.py        
 - **Plan, show, then act.** `scheduler.plan()` is pure and fully unit-tested. The UI shows the
   plan when it touches anything besides the instance you clicked; `engine.execute()` carries it out.
 - **Each kind of GPU is planned on its own, except a mixed server.** The planner runs once for NVIDIA and
-  once for AMD GPUs. A Llama Swap on both kinds (`gpu.vendor: mixed`, fixed GPUs of each) is planned in
+  once for AMD GPUs. An Omni-Swap on both kinds (`gpu.vendor: mixed`, fixed GPUs of each) is planned in
   each pass as a fixed app on that kind's GPUs; if either pass can't give it its GPUs it gets none, and the
   passes run again without it. `connectors/llamaswap.py` then starts each model through a generated
   `vk-order.sh` that puts the main GPU first and, for MoE models, places the experts on the other GPUs.

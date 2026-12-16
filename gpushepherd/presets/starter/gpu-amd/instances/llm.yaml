@@ -1,4 +1,5 @@
-# The Llama Swap on a machine with AMD GPUs only (the installer picks this over instances/llm.yaml):
+# Vulkan-Swap on a machine with AMD GPUs only (the installer picks this over instances/llm.yaml,
+# unless every AMD GPU is one ROCm supports: then gpu-rocm/):
 # llama.cpp's Vulkan build, which needs no ROCm, so older cards such as Polaris (RX 470/480/570/580)
 # work as well as newer ones. Elastic over the AMD GPUs, as the App Center's Vulkan-Swap:
 # it splits a model across every free AMD GPU, layer by layer, and runs on the CPU (slower) when it

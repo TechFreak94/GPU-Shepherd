@@ -1,5 +1,5 @@
-# The Llama Swap on a machine with newer AMD GPUs only, all of them ones ROCm supports (RX 6800/6900,
-# RX 7000 and 9000 series, Instinct): the App Center's ROCm-Swap, experimental. The installer picks
+# ROCm-Swap on a machine with newer AMD GPUs only, all of them ones ROCm supports (RX 6800/6900,
+# RX 7000 and 9000 series, Instinct): the same as the App Center's, experimental. The installer picks
 # this over instances/llm.yaml, and gpu-amd/ (Vulkan-Swap) when any AMD GPU is older. llama.cpp's
 # ROCm build runs the same catalogue as CUDA-Swap (catalogs/llm.yaml: 32K context, 8-bit KV cache).
 # Elastic over the AMD GPUs: it splits a model across every free AMD GPU and runs on the CPU

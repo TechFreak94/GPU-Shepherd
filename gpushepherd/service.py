@@ -107,7 +107,7 @@ class Change:
 class Installed:
     inst: Instance
     models: list[CatalogModel]
-    bundle: Instance | None = None      # the Llama Swap installed alongside it, if one was
+    bundle: Instance | None = None      # the CUDA-Swap installed alongside it, if one was
     companions: list[Instance] = field(default_factory=list)   # helpers installed with it (its database)
     downloads: list[str] = field(default_factory=list)       # suggested models it started downloading
 

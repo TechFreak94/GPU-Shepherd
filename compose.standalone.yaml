@@ -8,7 +8,7 @@
 #
 # Open http://<server>:8090 and log in as "admin" with the password saved in INITIAL_PASSWORD.txt
 # in the data folder (sudo cat it; it is never written to the log). On the first start it sets up
-# the Starter preset (a Llama Swap, ComfyUI and Open WebUI; nothing starts until you press Start)
+# the Starter preset (a CUDA-Swap model server, ComfyUI and Open WebUI; nothing starts until you press Start)
 # and downloads its models (about 15 GB) in the background. Addresses and logins: PRESET_NOTES.txt in the data folder.
 #
 # To change any of this, put it in a .env file next to this one instead of editing it, for example:
