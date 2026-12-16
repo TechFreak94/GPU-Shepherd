@@ -1,0 +1,35 @@
+# Model catalogue for the "llm" instance on NVIDIA and AMD GPUs together (the installer picks this
+# over catalogs/llm.yaml). The same models, with an f16 KV cache as the Llama Swap (NVIDIA + AMD)
+# sets them up: it needs no flash attention, which older AMD cards run slowly over Vulkan.
+instance_id: llm
+api_key: sk-demo-0000000000000000000000000000000000000000
+threads: 0
+llama_server: ""
+health_timeout: 600
+fit_gpus: true                     # each model on the fewest GPUs that hold it (Models page)
+models:
+  - id: qwen3.5-9b
+    name: Qwen3.5 9B
+    description: All-round chat that reads images and calls tools; 256K context.
+    file: /models/qwen3.5-9b/Qwen3.5-9B-UD-Q4_K_XL.gguf
+    mmproj: /models/qwen3.5-9b/mmproj-F16.gguf
+    ctx_size: 32768
+    parallel: 1
+    kv_cache: f16
+    thinking: "off"
+    sampling: --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0 --presence-penalty 1.5
+    aliases: [chat, coder]
+    preload: true
+  - id: qwen3-embedding-0.6b
+    name: Qwen3 Embedding 0.6B
+    description: Turns documents into vectors for chat-with-your-files (RAG) in Open WebUI, AnythingLLM and LibreChat.
+    file: /models/qwen3-embedding-0.6b/Qwen3-Embedding-0.6B-Q8_0.gguf
+    ctx_size: 8192
+    role: embed
+    keep_loaded: true
+    preload: true
+    extra_args: --pooling last --ubatch-size 8192
+    aliases: [embed]
+    offload:
+      - {min_gpus: 1, gpu_layers: 0}
+auto_aliases: []

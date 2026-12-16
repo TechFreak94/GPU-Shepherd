@@ -323,6 +323,7 @@ if have curl; then HAS_CURL=1; fi
 if [ -f "$HERE/compose.yaml" ]; then HAS_COMPOSE_FILE=1; fi
 # AMD GPUs the amdgpu driver runs (GPU Shepherd gives them to apps through Vulkan; experimental),
 # and whether there is any NVIDIA GPU at all. A machine with AMD GPUs only needs nothing from NVIDIA.
+# The GPUs also decide which Llama Swap a preset gets (preset_variant).
 AMD_GPUS=0; HAS_NVIDIA_HW=0; AMD_ONLY=0
 for d in /sys/class/drm/card[0-9]*; do
     if [ "$(cat "$d/device/vendor" 2>/dev/null)" = 0x1002 ] && [ -r "$d/device/mem_info_vram_total" ]; then
@@ -775,8 +776,26 @@ if [ "$HAS_COMPOSE_FILE" -eq 1 ]; then
 else
     plan+=("Write compose.yaml: settings in $DATA_DIR, port $PORT, models: ${MODELS_DIR:-none}")
 fi
+# A preset's model server follows the GPUs (as first_run.gpu_variant does): its gpu-amd/ folder on a
+# machine with AMD GPUs only (the Vulkan Llama Swap), its gpu-mixed/ folder with NVIDIA and AMD GPUs
+# (the NVIDIA + AMD one, on the first NVIDIA GPU and every AMD GPU; AMD GPUs are numbered from 100),
+# its own files with NVIDIA GPUs only. Files there replace the preset's files of the same name.
+PRESET_VARIANT=""; MIXED_GPUS=""
+if [ "$PRESET" != none ] && [ "$AMD_GPUS" -gt 0 ]; then
+    if [ "$HAS_NVIDIA_HW" -eq 1 ] || [ "$HAS_DRIVER" -eq 1 ]; then
+        [ ! -d "$PRESET/gpu-mixed" ] || PRESET_VARIANT=gpu-mixed
+        MIXED_GPUS="0$(for ((i = 0; i < AMD_GPUS; i++)); do printf ', %d' $((100 + i)); done)"
+    else
+        [ ! -d "$PRESET/gpu-amd" ] || PRESET_VARIANT=gpu-amd
+    fi
+fi
 if [ "$PRESET" != none ]; then
-    plan+=("Create the instances of the \"$PRESET_NAME\" preset, with new API keys and passwords (nothing starts yet)")
+    case "$PRESET_VARIANT" in
+        gpu-amd)   for_gpus=", its model server set up for AMD GPUs (Vulkan)" ;;
+        gpu-mixed) for_gpus=", its model server set up for NVIDIA and AMD GPUs together (experimental)" ;;
+        *)         for_gpus="" ;;
+    esac
+    plan+=("Create the instances of the \"$PRESET_NAME\" preset$for_gpus, with new API keys and passwords (nothing starts yet)")
 fi
 if [ "$DOWNLOAD" = yes ]; then
     plan+=("At the end, download the preset's models into $MODELS_DIR (about ${DOWNLOAD_GB:-?} GB)")
@@ -1008,12 +1027,15 @@ if [ "$PRESET" != none ]; then
             -e "s#HERMES_UID: \"1000\"#HERMES_UID: \"$owner_uid\"#" \
             -e "s#HERMES_GID: \"1000\"#HERMES_GID: \"$owner_gid\"#" \
             -e "s#^autostart: true#autostart: false#" \
+            -e "s#gpus: \[0, 100\]#gpus: [${MIXED_GPUS:-0, 100}]#" \
             "$1" > "$2"
     }
     mkdir -p "$DATA_DIR/instances" "$DATA_DIR/catalogs" "$DATA_DIR/appdata" "$MODELS_DIR"
-    for f in "$PRESET"/instances/*.yaml "$PRESET"/catalogs/*.yaml; do
+    # the GPU variant's files first: they take the place of the preset's files of the same name
+    for f in ${PRESET_VARIANT:+"$PRESET/$PRESET_VARIANT"/instances/*.yaml "$PRESET/$PRESET_VARIANT"/catalogs/*.yaml} \
+             "$PRESET"/instances/*.yaml "$PRESET"/catalogs/*.yaml; do
         [ -f "$f" ] || continue
-        dest="$DATA_DIR/${f#"$PRESET"/}"
+        rel=${f#"$PRESET"/}; dest="$DATA_DIR/${rel#"$PRESET_VARIANT"/}"
         if [ ! -e "$dest" ]; then fill "$f" "$dest"; chmod 600 "$dest"; fi
     done
     # appdata/ holds starting files for the instances' folders (configs, tools, notes). Copied as

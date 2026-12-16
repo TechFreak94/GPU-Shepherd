@@ -1,6 +1,12 @@
 # Preset: starter
 
-A general setup for any machine with one or more NVIDIA GPUs of 8 GB or more and 16+ GB of RAM.
+A general setup for any machine with one or more GPUs of 8 GB or more and 16+ GB of RAM.
+
+The Llama Swap follows the GPUs the installer finds: NVIDIA only gets the CUDA one below; AMD only
+gets the Vulkan one ([`gpu-amd/`](gpu-amd), 16K context for 8 GB cards such as the RX 580), where
+ComfyUI can't run (it needs NVIDIA); NVIDIA and AMD together get the experimental Llama Swap
+(NVIDIA + AMD) ([`gpu-mixed/`](gpu-mixed)) on the first NVIDIA GPU and every AMD GPU. It holds those
+GPUs while it runs, so with one NVIDIA GPU it and ComfyUI take turns on it.
 
 | Instance | GPUs | What for |
 |---|---|---|

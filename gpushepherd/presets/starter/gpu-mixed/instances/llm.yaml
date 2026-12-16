@@ -1,0 +1,20 @@
+# The Llama Swap on a machine with NVIDIA and AMD GPUs (the installer picks this over
+# instances/llm.yaml): the App Center's Llama Swap (NVIDIA + AMD), experimental. llama.cpp's Vulkan
+# build runs both kinds in one model: the NVIDIA GPU (the main GPU) keeps the context, a MoE model's
+# experts go to the AMD GPUs, and other models split across every GPU layer by layer.
+# It always has its GPUs while it runs. The installer fills in "gpus" with the machine's first
+# NVIDIA GPU and every AMD GPU (AMD ones are numbered from 100), so with two or more NVIDIA GPUs
+# ComfyUI keeps one of its own; with one, ComfyUI and this server take turns on it.
+# The id stays "llm", so Open WebUI finds it at http://llm:8080/v1 as before.
+id: llm
+name: Llama Swap (NVIDIA + AMD)
+description: llama-swap with Qwen3.5 9B (chat) and Qwen3 Embedding (documents), on NVIDIA and AMD GPUs through Vulkan
+kind: llama-swap
+image: ghcr.io/mostlygeek/llama-swap:vulkan
+ports:
+  - {host: 8080, container: 8080}
+volumes:
+  - {host: /srv/models, container: /models, read_only: true}
+gpu: {mode: fixed, gpus: [0, 100], priority: 50, vendor: mixed}
+autostart: true
+open_path: /ui

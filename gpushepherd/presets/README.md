@@ -7,7 +7,7 @@ folder and asks which one to use (or none); `--preset NAME` picks one up front, 
 
 | Preset | For | What it creates |
 |---|---|---|
-| [`starter`](starter) | any machine with one or more 8+ GB NVIDIA GPUs | Llama Swap (Qwen3.5 9B, Qwen3 Embedding), ComfyUI (SDXL), Open WebUI |
+| [`starter`](starter) | any machine with one or more 8+ GB GPUs (ComfyUI needs NVIDIA) | Llama Swap (Qwen3.5 9B, Qwen3 Embedding), ComfyUI (SDXL), Open WebUI |
 
 Nothing in a preset starts by itself: the installer turns autostart off until you have tried it.
 
@@ -23,7 +23,15 @@ my-preset/
   appdata/...       starting files for the instances' folders, such as config files
   downloads.txt     model files to download (see below)
   NOTES.txt         printed at the end of the install; HOST becomes this machine's address
+  gpu-amd/          instances/ and catalogs/ files used instead of the ones of the same name on a
+                    machine with AMD GPUs only (e.g. a Vulkan Llama Swap)
+  gpu-mixed/        the same, on a machine with NVIDIA and AMD GPUs
 ```
+
+The installer (and the published image's first start) looks at the machine's GPUs: NVIDIA only uses
+the preset as it is, AMD only uses `gpu-amd/` where it has a file, NVIDIA and AMD together uses
+`gpu-mixed/`. In `gpu-mixed/`, `gpus: [0, 100]` becomes the machine's first NVIDIA GPU and every AMD
+GPU (AMD GPUs are numbered from 100).
 
 When the installer creates a preset it fills in these placeholders, in every text file:
 
