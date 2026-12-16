@@ -34,7 +34,7 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
 ## Features
 
 - **App Center**: install a Llama Swap server (with a chat model, a coding model, an embeddings model for
-  chatting with your documents, or any mix; a Vulkan build covers AMD GPUs), Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
+  chatting with your documents, or any mix; a Vulkan build covers AMD GPUs, and an experimental one runs on NVIDIA and AMD GPUs together), Ollama, vLLM, Open WebUI, LibreChat, AnythingLLM,
   Hermes Agent, OpenCode, SillyTavern, Open Notebook, Langflow (marked *Experimental*), ComfyUI, InvokeAI or
   Speaches (speech to text and text to speech, which Open WebUI can use for voice). Open WebUI
   and SillyTavern can make pictures with a ComfyUI you pick (Open WebUI edits them too). Apps that need a helper container get it too:
@@ -60,6 +60,10 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   An experimental **tensor unlock** (Settings) can speed up image generation on GeForce RTX cards by
   30-55%; see [Tensor unlock](docs/advanced.md#tensor-unlock). Another experimental setting can swap in
   the community [NVIDIA driver](docs/advanced.md#community-nvidia-driver).
+- **NVIDIA and AMD together** (experimental): the *Llama Swap (NVIDIA + AMD)* app runs one model server on
+  an NVIDIA GPU and AMD GPUs at once through llama.cpp's Vulkan build. The NVIDIA GPU is the main one: it
+  keeps a model's layers and context, and a MoE model's experts run on the AMD GPUs, so the cards' memory
+  adds up; see [NVIDIA and AMD together](docs/advanced.md#nvidia-and-amd-together).
 - **GPU policies** per instance:
   - *Fixed* - always these GPUs (e.g. ComfyUI on GPU 0).
   - *Elastic* - at least N GPUs, grows into every free GPU, shrinks when something else needs one
@@ -124,6 +128,10 @@ behaviour, environment variables), plus a CLI and a JSON API, so you can go as d
   install drive any time, even after the old copy is deleted.
 - **Plain files**: everything is saved as readable YAML - easy to back up, diff, or keep in git.
 - **Updates in place**: `update.sh` or a dashboard button, with automatic rollback if an update fails.
+- **System updates and a safe NVIDIA driver**: Settings > Updates lists the server's waiting operating system
+  updates (apt) and installs them with a button. An automatic update that swaps the NVIDIA driver under running apps
+  would stop every GPU app until a restart, so automatic updates leave the driver alone, and the dashboard says when
+  a restart or a held driver update is waiting; see [System updates](docs/updates.md#system-updates-and-the-nvidia-driver).
 - **Small**: one Python process, server-rendered pages with htmx, no JavaScript build step.
 
 ## Documentation
@@ -204,7 +212,7 @@ installer's output, `nvidia-smi` and your distro; leave out passwords and tokens
 | CPU | x86-64, 4 cores |
 | RAM | 32 GB (64 GB recommended for the largest models, which keep most of their layers in system RAM) |
 | Storage | 128 GB free for models and app data; an SSD is highly preferred |
-| GPU | 1 or more discrete NVIDIA GPUs, GeForce GTX 1070 or newer (Pascal, compute capability 6.1+). AMD GPUs (RX 400 series or newer, amdgpu driver) work through Vulkan, experimentally |
+| GPU | 1 or more discrete NVIDIA GPUs, GeForce GTX 1070 or newer (Pascal, compute capability 6.1+). AMD GPUs (RX 400 series or newer, amdgpu driver) work through Vulkan, experimentally, alone or beside NVIDIA ones |
 
 Less may run, but isn't supported: with under 32 GB of RAM, plan on models that fit in GPU memory.
 
@@ -429,7 +437,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and
 - Import an existing `docker compose` project as instances.
 - Scheduled actions (e.g. give the LLM every GPU overnight).
 - Live log streaming, Prometheus metrics, multiple users.
-- Tested AMD support (it exists, but only through Vulkan and untried on real cards), ROCm images, and multi-host support.
+- Tested AMD support, also together with NVIDIA (it exists, but only through Vulkan and untried on real cards), ROCm images, and multi-host support.
 
 ## License
 

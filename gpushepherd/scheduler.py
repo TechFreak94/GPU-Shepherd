@@ -18,6 +18,9 @@ Pure functions, no Docker - easy to test. Rules:
 7. At boot (`first`), model servers can be put ahead of everything but the target, so chat works
    after a reboot on a machine whose GPUs can't hold every app.
 8. Starting an instance also starts the instances it `requires` (an app's database), first.
+9. NVIDIA and AMD GPUs are planned in separate passes. A server on both (`vendor` mixed, fixed GPUs) takes
+   part in each pass as a fixed app on that kind's GPUs; if either pass drops it, it gets nothing and
+   the passes run again without it.
    Stopping it stops them too, after it, unless something else still running requires them.
 
 The UI shows the plan and asks for confirmation whenever anything other than the target

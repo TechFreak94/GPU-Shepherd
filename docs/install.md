@@ -30,7 +30,7 @@ Other ways to install: [Docker Compose by hand](#docker-compose-without-the-inst
 
 **AMD GPUs (experimental):** on a machine with AMD GPUs and no NVIDIA ones, the installer skips the
 NVIDIA driver, Container Toolkit and GPU test, and removes the NVIDIA GPU request from `compose.yaml`.
-Install the *Llama Swap (Vulkan)* app from the App Center. It is untried on real AMD hardware.
+Install the *Llama Swap (Vulkan)* app from the App Center. With both NVIDIA and AMD GPUs, *Llama Swap (NVIDIA + AMD)* uses them together. Both are untried on real AMD hardware.
 
 You do **not** need to install Docker, the NVIDIA Container Toolkit or (on most distros) the NVIDIA
 driver first: the installer checks for each one, shows what is missing and installs it after you

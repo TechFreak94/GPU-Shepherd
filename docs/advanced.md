@@ -35,9 +35,10 @@ gpu.mode=elastic`, `gpu-shepherd models set <server> <model> ctx_size=65536` and
 
 | Field | YAML | What it does |
 |---|---|---|
-| Kind of GPU | `gpu.vendor` | `nvidia` (CUDA, the default) or `amd` (Vulkan, or ROCm). Each kind is planned on its own: an app only gets GPUs of its kind. AMD support is experimental and untried on real cards. |
+| Kind of GPU | `gpu.vendor` | `nvidia` (CUDA, the default), `amd` (Vulkan, or ROCm) or `mixed`. Each of the first two is planned on its own: an app only gets GPUs of its kind. `mixed` (a Llama Swap server only, shown as *NVIDIA + AMD together*) is fixed on GPUs of both kinds, so it needs at least one of each; see [NVIDIA and AMD together](#nvidia-and-amd-together). AMD support is experimental and untried on real cards. |
 | GPU use | `gpu.mode` | `none`: no GPU. `fixed`: always exactly the GPUs listed. `elastic`: needs at least *Minimum GPUs*, takes every free GPU up to *Maximum GPUs* (a Llama Swap server: only as many as its models can use), and gives them back when something else needs one. |
 | Use GPUs / Preferred GPUs | `gpu.gpus` | Fixed: the GPUs it always uses (by `nvidia-smi` index; AMD GPUs are numbered from 100, shown as *AMD GPU 0*, *AMD GPU 1*...). Elastic: optional, the GPUs it takes first when it has a choice. |
+| Main GPU | `gpu.primary_gpu` | `mixed` only: the NVIDIA GPU that keeps a model's layers and context. Empty = the first NVIDIA GPU in *Use GPUs*. |
 | Minimum GPUs | `gpu.min_gpus` | Elastic only. Fewer than this and it can't start. |
 | Maximum GPUs | `gpu.max_gpus` | Elastic only. `0` = no limit. `1` makes "one GPU, whichever is free". |
 | Priority (0-100) | `gpu.priority` | When there aren't enough GPUs, higher priority keeps theirs and lower ones are moved or stopped (after you confirm). The instance you are starting always wins. The **Priority** page shows every app that uses a GPU in this order and moves them up or down (it renumbers them from 100 down); changing it never restarts anything. Command: `priority`; API: `/api/v1/priority`. |
@@ -54,6 +55,19 @@ servers get their GPUs first, so chat works after a reboot even when one GPU can
 AMD GPUs reach a container as their `/dev/dri` render nodes, which Vulkan needs, so a built-in graphics
 chip is left alone. A ROCm image also needs `/dev/kfd`: add it under *Devices* (`devices`, host device
 paths passed in as they are, in the editor's Advanced section). Don't list GPUs there; pick them under GPUs.
+
+#### NVIDIA and AMD together
+
+Experimental, untried on real GPUs. A Llama Swap server with *Kind of GPU* `mixed` (the App Center's
+*Llama Swap (NVIDIA + AMD)*) runs llama.cpp's Vulkan build, which sees NVIDIA and AMD cards in one model.
+It always has every GPU it was set up with, so other apps can't use them while it runs. The *Main GPU* (an
+NVIDIA one) comes first: a model's layers and context stay there. A **MoE** model also has its experts
+placed on the other GPUs, where they run in place, so only small results cross between the cards and the
+GPUs' memory adds up (each model's **Experts on the other GPUs** box, on by default; off = split by layer
+over every GPU like other models). Dense models are split layer by layer over all the GPUs. Layers kept in
+system RAM by [GPU and system RAM](#gpu-and-system-ram) stay there. NVIDIA's Vulkan driver reaches the
+container through the NVIDIA Container Toolkit's graphics part (`NVIDIA_DRIVER_CAPABILITIES`), which GPU
+Shepherd turns on for these servers. `gpu-shepherd --demo --demo-amd-gpus 2` fakes such a machine.
 
 A container only sees the GPUs it was given. When its GPUs change it is re-created, so anything it
 needs to keep must be in a mounted folder.
@@ -158,6 +172,7 @@ llama-swap config from that list, for the number of GPUs the server has each tim
 | KV cache | `kv_cache` | Memory for the context (`--cache-type-k/-v`): `f16` (default), `bf16` (same size; try it if a model's answers turn to gibberish), `q8_0` (half the memory, a good choice from 32K tokens up), `q5_1` (a third) or `q4_0` (smallest). |
 | Sampling flags | `sampling` | e.g. `--temp 0.6 --top-p 0.95 --top-k 20`. Use the model card's values. |
 | Extra llama-server flags | `extra_args` | Anything else for `llama-server`, e.g. `--no-mmap`. |
+| Experts on the other GPUs | `spread_experts` | On a server on [NVIDIA and AMD GPUs together](#nvidia-and-amd-together) only. On (default): a MoE model's experts run on the GPUs other than the main one. Off: split by layer over all the GPUs. |
 | Vision projector | `mmproj` | For vision models, the `mmproj` file. It is kept in system RAM so the GPUs hold more of the model. |
 
 Every model is started with `--jinja` (the model's own chat template).
@@ -350,6 +365,7 @@ Saved in `settings.yaml` (mode 600, it holds the password hash).
 | Mount new drives automatically | `auto_mount_drives` | On by default (always off on WSL2). A drive that is attached while GPU Shepherd runs and already holds data is mounted for you (see [Other disks](#other-disks)). |
 | Suggest models from Hugging Face | `hf_suggestions` | On by default. Once a day, adds trending GGUF models that fit this machine to the [suggested models](#suggested-models). Under *Suggested models*, with *Check now*. |
 | Remote access | - | Install [Tailscale](https://tailscale.com) on the server, log it in (the login link shows on the card), see the addresses to open the dashboard and apps at from your other devices, serve the dashboard over HTTPS on its Tailscale name, disconnect or log out. Needs [dashboard updates](cli.md#updating-from-the-dashboard), because the host does the work; on WSL2 install Tailscale for Windows instead. Also `install.sh --tailscale`, `gpu-shepherd tailscale` and the [API](api.md#updates). Not stored in `settings.yaml`. |
+| System updates | - | Settings > Updates: the server's waiting operating system updates (apt), with *Install updates* (keeps the held NVIDIA driver and kernel updates back), *Install everything* and *Restart* when one is needed. Needs [dashboard updates](cli.md#updating-from-the-dashboard). See [System updates and the NVIDIA driver](updates.md#system-updates-and-the-nvidia-driver). Not stored in `settings.yaml`. |
 | Power | - | The power icon at the top: restart GPU Shepherd (apps keep running), or restart or shut down the whole server (needs dashboard updates; it asks first and says what is still running). |
 | Empty the trash after | `trash_days` | Days before the [trash](#storage-and-trash) empties itself, 30 by default; `0` keeps things until you empty it. |
 | - | `admin_user` | The login name, `admin` by default. YAML only. |
@@ -479,6 +495,7 @@ servers, the models you picked), so every field above can be changed afterwards.
 | vLLM | the GPUs you pick (fixed count) | `vllm/vllm-openai` serving one Hugging Face model as `chat`, downloaded on first start into the models folder's `huggingface/` subfolder, a fresh `VLLM_API_KEY`, and 8 GB of shared memory for splitting a model across GPUs. It keeps the model in GPU memory only (no system RAM) and the GPU count it was installed with: install it again with another count to change it. Needs driver 580 or newer. |
 | SillyTavern | none | `ghcr.io/sillytavern/sillytavern` with `config`, `data`, `plugins` and `extensions` in its app data folder, a user name and password you choose (basic authentication, so it can be reached from other machines), and a connection to the model server (Chat Completion, Custom). *Make images with* picks a ComfyUI instance for its Image Generation extension (ComfyUI source, its default workflow, the checkpoint, size and steps, with interactive mode on so asking for a picture in the chat makes one). |
 | Open Notebook | none | `lfnovo/open_notebook` with its data in the app data folder, a password you choose, fresh `SURREAL_PASS` and `OPEN_NOTEBOOK_ENCRYPTION_KEY` secrets, and its database: a second instance `<id>-surrealdb` (`surrealdb/surrealdb`, no port on the host) that it *starts with*. |
+| Llama Swap (NVIDIA + AMD) | every NVIDIA and AMD GPU (fixed; the first NVIDIA one is the main GPU) | The same `:vulkan` image on both kinds at once, with the same chat, coding and embeddings slots (f16 KV cache). A MoE model keeps its layers and context on the main GPU and its experts on the AMD GPUs (see [NVIDIA and AMD together](#nvidia-and-amd-together)). Experimental; needs an NVIDIA GPU and an AMD one. |
 | Llama Swap (Vulkan) | every free AMD GPU (elastic, no maximum) | llama-swap's `:vulkan` image (llama.cpp's Vulkan build, no ROCm), tuned for several 8 GB cards such as the RX 580: models split layer by layer, 16K context for chat, f16 KV cache. Experimental, untried on real AMD GPUs; an `amdgpu` driver is needed. Otherwise as the Llama Swap below. |
 | Llama Swap | every free GPU (elastic, no maximum) | llama-swap image, models folder at `/models` (read-only), and the models you pick: a chat model named `chat` (32K context), a coding model named `coder` (64K context, lower temperature) and an embeddings model named `embed` (8K context, on the CPU, kept loaded beside the others). Each is optional, and one chat file can be both `chat` and `coder`. A [suggested model](#suggested-models) gets its makers' settings and is downloaded if it isn't there yet. |
 | ComfyUI | one free GPU (elastic, maximum 1), priority 60 so it outranks model servers | models from the models folder's `comfyui/` subfolder; `custom_nodes`, `input`, `output`, `user` and cache in its app data folder |

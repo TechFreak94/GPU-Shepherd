@@ -46,7 +46,7 @@ always need the token, so another web page can't make your browser change anythi
 
 | Request | Answer |
 |---|---|
-| `GET /api/v1/state` | Version, GPUs (memory in MiB, utilisation, `users`), host CPU and RAM, each instance's `running`, `gpus` and GPU `policy`, the running change (`job`) and what it waits for (`waiting_for`), files that couldn't be read (`problems`). `GET /api/state` answers the same (the older address). |
+| `GET /api/v1/state` | Version, GPUs (memory in MiB, utilisation, `users`), host CPU and RAM, each instance's `running`, `gpus` and GPU `policy`, the NVIDIA driver (`nvidia_driver`: `loaded` and `installed` versions, `restart_needed`, `auto_updates_held`, `updates_waiting`), the running change (`job`) and what it waits for (`waiting_for`), files that couldn't be read (`problems`). `GET /api/state` answers the same (the older address). |
 
 ## Instances
 
@@ -225,6 +225,8 @@ buttons (see [Updating from the dashboard](cli.md#updating-from-the-dashboard)).
 | `POST /api/v1/updates/branch` | `{"branch": "feature-x"}`: follow that branch (one listed in `branches` of `GET /api/v1/updates`) and rebuild (`202`). |
 | `GET /api/v1/updates/log` | The log of the last check or update. |
 | `POST /api/v1/updates/credentials` | `{"user": "...", "token": "github_pat_..."}` to save a GitHub token for a private repository, or `{"clear": true}`. |
+| `GET /api/v1/os-updates` | The server's waiting system updates as the host last reported them: `supported`, `manager`, `distro`, `waiting`, `installable`, `held`, `security`, `packages` (`name`, `version`, `old`, `security`, `kind`, `held`), `restart_needed`, `restart_packages`, `auto_security`, `driver_hold`, `busy`, `run`, `message`, `checked_at`, `lists_at`, `service`, `command` (to run on the host when `service` is off). |
+| `POST /api/v1/os-updates/{action}` | `refresh`, `check` (ask the mirrors), `install` (all but the held NVIDIA driver and kernel) or `install-all` (`202`). Needs dashboard updates; apt only. |
 | `GET /api/v1/tailscale` | Tailscale on the host: `installed`, `state` (`Running`, `NeedsLogin`, `Stopped`...), `connected`, `name`, `ips`, `tailnet`, `https`, `https_available`, `login_url` (while logging in), `dashboard_urls`, `busy`, `run`, `message`, `service`, `wsl`. |
 | `POST /api/v1/tailscale/{action}` | `refresh`, `install`, `up` (log in or connect), `down`, `https-on`, `https-off` or `logout` (`202`). Needs dashboard updates; the host does the work. |
 | `GET /api/v1/power` | What is running (`running`) and whether the host can restart or shut down (`host`, else `hint` says why). |

@@ -72,6 +72,7 @@ read from `compose.yaml`.
 | `--clear-token` | Forget that token. |
 | `--enable-dashboard-updates` | Install the systemd service behind the dashboard's Update button. |
 | `--disable-dashboard-updates` | Remove it. |
+| `--driver-auto-updates hold\|allow` | `hold`: unattended-upgrades leaves the NVIDIA driver (and, with Ubuntu's ready-built driver modules, kernels) alone, because replacing the driver while the old one is loaded stops every GPU app until a restart. It is done automatically once on a machine with an apt-installed driver. `allow` undoes it. See [System updates and the NVIDIA driver](updates.md#system-updates-and-the-nvidia-driver). |
 | `--gpu-links` | Only make sure NVIDIA GPUs stay in containers through a `systemctl daemon-reload`: makes the `/dev/char` links now, and installs a boot service (`gpu-shepherd-nvidia-links`) and a udev rule that make them again. Every other `update.sh` run, the daily check too, does this as well. Nothing happens on WSL2 or without NVIDIA. |
 | `-q`, `--quiet` | Print less. |
 | `-h`, `--help` | List the options. |
@@ -255,6 +256,7 @@ have the host scripts [`gpu-unlock.sh`](#gpu-unlocksh) and [`nvdriver.sh`](#nvdr
 | `update log` | The log of the last check or update. | Update log |
 | `update branch [NAME]` | Without a name: the branch being followed and the others on the remote. With one: switch to it and rebuild (asks first; `-y` doesn't). Needs dashboard updates. | Settings › Updates › Follow branch |
 | `update set-token USER`, `update clear-token` | Save or forget a GitHub token for a private repository (asks for it, or reads it from standard input). | Settings › Updates › Private repository |
+| `system-updates`, `system-updates ACTION` | Without an action: the server's waiting operating system updates, which are held back (the NVIDIA driver) and whether a restart is needed. `refresh` (re-read the list), `check` (ask the mirrors), `install` (all but the held driver and kernel; asks first) or `install-all` (the driver too; asks first, `-y` doesn't). Needs dashboard updates and apt. | Settings › Updates › System updates |
 | `tailscale [ACTION]` | Without an action: this machine's Tailscale state and the addresses to open the dashboard at. `install`, `up` (prints the login link), `down`, `https-on`, `https-off`, `logout`, `refresh`. Needs dashboard updates. | Settings › Remote access |
 | `power`, `power restart\|reboot\|shutdown` | Without an action: what is running and whether the server can be restarted from here. Restart GPU Shepherd (apps keep running), restart the whole server or shut it down (asks first; `-y` doesn't; the last two need dashboard updates). | Power icon |
 | `changelog` | What changed in each version (`--limit N`, default 5). | Changelog |
