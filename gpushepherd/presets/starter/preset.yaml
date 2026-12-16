@@ -1,5 +1,5 @@
 # Shown by the installer when it asks which setup to create. One "key: value" per line.
 name: Starter
-description: A Llama Swap server with a chat model, ComfyUI for images and Open WebUI to use both
-needs: 1 or more NVIDIA GPUs with 8+ GB, 16+ GB of RAM
+description: A model server (CUDA-Swap, or the one that fits your AMD GPUs) with a chat model, ComfyUI for images and Open WebUI to use both
+needs: 1 or more GPUs with 8+ GB (ComfyUI needs an NVIDIA one), 16+ GB of RAM
 download_gb: 15

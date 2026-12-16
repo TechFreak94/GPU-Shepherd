@@ -72,6 +72,7 @@ read from `compose.yaml`.
 | `--clear-token` | Forget that token. |
 | `--enable-dashboard-updates` | Install the systemd service behind the dashboard's Update button. |
 | `--disable-dashboard-updates` | Remove it. |
+| `--driver-auto-updates hold\|allow` | `hold`: unattended-upgrades leaves the NVIDIA driver (and, with Ubuntu's ready-built driver modules, kernels) alone, because replacing the driver while the old one is loaded stops every GPU app until a restart. It is done automatically once on a machine with an apt-installed driver. `allow` undoes it. See [System updates and the NVIDIA driver](updates.md#system-updates-and-the-nvidia-driver). |
 | `--gpu-links` | Only make sure NVIDIA GPUs stay in containers through a `systemctl daemon-reload`: makes the `/dev/char` links now, and installs a boot service (`gpu-shepherd-nvidia-links`) and a udev rule that make them again. Every other `update.sh` run, the daily check too, does this as well. Nothing happens on WSL2 or without NVIDIA. |
 | `-q`, `--quiet` | Print less. |
 | `-h`, `--help` | List the options. |
@@ -193,6 +194,7 @@ it ask questions and follow a change as it runs). Options go before the command,
 | `--demo` | Fake GPUs and containers, no Docker needed; data goes to a temporary folder. Log in as `admin` / `demo-password`. The log prints the API token for commands. |
 | `--demo-preset NAME` | The preset the demo starts with. Default `starter`. |
 | `--demo-gpus N` | How many 8 GB GPUs the demo fakes, to try a bigger machine. Default 2. |
+| `--demo-amd-gpus N` | How many 8 GB AMD GPUs the demo fakes besides them (to try Vulkan-Swap and Omni-Swap). Default 0. |
 | `--reset-password` | Set a new admin password and exit: asks for one (run with `docker exec -it`), or makes one up and prints it. |
 | `--password-stdin` | With `--reset-password`: read the new password from standard input, for scripts. |
 | `--url URL` | Commands: the GPU Shepherd to manage, e.g. `http://server:8090`. Default `http://127.0.0.1:<port>`, or `$SHEPHERD_URL`. |
@@ -220,7 +222,7 @@ have the host scripts [`gpu-unlock.sh`](#gpu-unlocksh) and [`nvdriver.sh`](#nvdr
 | `delete ID` | Delete the instance: its settings, model list and app data folder go to the [trash](advanced.md#storage-and-trash) (model files stay). A running one is stopped first and waits for running work. Asks first; `-y` doesn't. | Delete |
 | `apps` | The App Center's apps and what is installed from each. | App Center |
 | `apps show KEY` | An app, whether it is Experimental, its license, what it also installs and what is left to do afterwards, the answers its install form starts with, and the choices for each. | Install |
-| `apps install KEY [KEY=VALUE...]` | Install an app. Only give what differs from `apps show`: `apps install comfyui gpu=pin:1 port=8189`, `apps install llm-server chat_file=qwen3.5-9b/Qwen3.5-9B-UD-Q4_K_XL.gguf` (a suggested model, downloaded for you), `apps install open-webui server=new chat_file=...` (installs a Llama Swap server with it), `apps install librechat` (and its database). | Install |
+| `apps install KEY [KEY=VALUE...]` | Install an app. Only give what differs from `apps show`: `apps install comfyui gpu=pin:1 port=8189`, `apps install llm-server chat_file=qwen3.5-9b/Qwen3.5-9B-UD-Q4_K_XL.gguf` (a suggested model, downloaded for you), `apps install open-webui server=new chat_file=...` (installs a CUDA-Swap server with it), `apps install librechat` (and its database). | Install |
 | `apps manual KEY [KEY=VALUE...]` | Print the instance an install would make, as YAML, without saving it: edit it and `apply` it. | Manual |
 | `models list SERVER` | A model server's models, which are loaded, and its auto tags. | Models |
 | `models files SERVER` | The .gguf files the server can see. | Models › file list |
@@ -254,6 +256,7 @@ have the host scripts [`gpu-unlock.sh`](#gpu-unlocksh) and [`nvdriver.sh`](#nvdr
 | `update log` | The log of the last check or update. | Update log |
 | `update branch [NAME]` | Without a name: the branch being followed and the others on the remote. With one: switch to it and rebuild (asks first; `-y` doesn't). Needs dashboard updates. | Settings › Updates › Follow branch |
 | `update set-token USER`, `update clear-token` | Save or forget a GitHub token for a private repository (asks for it, or reads it from standard input). | Settings › Updates › Private repository |
+| `system-updates`, `system-updates ACTION` | Without an action: the server's waiting operating system updates, which are held back (the NVIDIA driver) and whether a restart is needed. `refresh` (re-read the list), `check` (ask the mirrors), `install` (all but the held driver and kernel; asks first) or `install-all` (the driver too; asks first, `-y` doesn't). Needs dashboard updates and apt. | Settings › Updates › System updates |
 | `tailscale [ACTION]` | Without an action: this machine's Tailscale state and the addresses to open the dashboard at. `install`, `up` (prints the login link), `down`, `https-on`, `https-off`, `logout`, `refresh`. Needs dashboard updates. | Settings › Remote access |
 | `power`, `power restart\|reboot\|shutdown` | Without an action: what is running and whether the server can be restarted from here. Restart GPU Shepherd (apps keep running), restart the whole server or shut it down (asks first; `-y` doesn't; the last two need dashboard updates). | Power icon |
 | `changelog` | What changed in each version (`--limit N`, default 5). | Changelog |

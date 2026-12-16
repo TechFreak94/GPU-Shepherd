@@ -144,7 +144,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     build = buildinfo.load()
     # static files are cached per build, so an update never runs with the old CSS or JS
     templates.env.globals.update(version=__version__, asset_version=build.get("commit", __version__)[:12],
-                                 gpu_text=gpu_text, demo=demo, level=meter_level)
+                                 gpu_text=gpu_text, gpu_label=gpu_label, demo=demo, level=meter_level)
     templates.env.filters["gib"] = gib
     templates.env.filters["gb"] = gb
     templates.env.filters["by_disk"] = drives.group_by_disk
@@ -645,7 +645,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             return {"kind": "llama-swap", "image": "ghcr.io/mostlygeek/llama-swap:cuda", "ports": "8080:8080",
                     "gpu_mode": "elastic", "min_gpus": 1, "max_gpus": 0, "priority": 50, "open_path": "/ui",
                     "cpu_fallback": True,
-                    "volumes": "/srv/models:/models:ro", "name": "Llama Swap", "id": "llm",
+                    "volumes": "/srv/models:/models:ro", "name": "CUDA-Swap", "id": "llm",
                     "drain_check": "auto", "drain_timeout": 600, "drain_on_timeout": "stop"}
         return {"kind": "container", "gpu_mode": "none", "min_gpus": 1, "max_gpus": 0, "priority": 50, "open_path": "/",
                 "drain_check": "auto", "drain_timeout": 600, "drain_on_timeout": "stop"}
@@ -663,7 +663,8 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                 "drain_on_timeout": inst.drain.on_timeout, "drain_port": inst.drain.port or "",
                 "drain_path": inst.drain.path, "drain_key": inst.drain.key, "app": inst.app,
                 "requires": ", ".join(inst.requires), "auto_update": inst.auto_update,
-                "devices": ", ".join(inst.devices), "gpu_vendor": inst.gpu.vendor}
+                "devices": ", ".join(inst.devices), "gpu_vendor": inst.gpu.vendor,
+                "primary_gpu": "" if inst.gpu.primary_gpu is None else inst.gpu.primary_gpu}
 
     def editor(request: Request, form: dict, editing: bool, error: str = "", status: int = 200):
         gpus = engine.snapshot().gpus
@@ -710,7 +711,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                     suggested=suggested, models_root=tpl.MODELS_IN_CONTAINER,
                     file_notes=notes, gpu_choices=choices, offload_choices=tpl.OFFLOAD_CHOICES,
                     servers=[(k, v["name"]) for k, v in m.servers.items()], comfy=comfy,
-                    gpus=[g for g in gpus if g.vendor == t.vendor],
+                    gpus=[g for g in gpus if t.vendor in (g.vendor, "mixed")],
                     speech=list(tpl.speech_servers(m).items()),
                     new_server=tpl.NEW_SERVER, bundled=tpl.get(tpl.BUNDLED_SERVER), slots=tpl.slots(t),
                     companions=[tpl.get(c) for c in t.companions],
@@ -731,7 +732,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
             t = tpl.get(key)
         except ConfigError as err:
             return RedirectResponse(with_msg("/apps", str(err)), status_code=303)
-        if t.key != key:                      # renamed app (the chat and coding servers are one Llama Swap now)
+        if t.key != key:                      # renamed app (the chat and coding servers are one app now)
             return RedirectResponse(f"/apps/{t.key}" + ("?mode=manual" if mode == "manual" else ""), status_code=303)
         if mode != "manual":
             _, f, m = svc.app_defaults(key)
@@ -815,7 +816,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                                           "open_path", "shm_size", "user_spec", "memory_limit", "editing",
                                           "drain_check", "drain_timeout", "drain_on_timeout", "drain_port",
                                           "drain_path", "drain_key", "app", "requires", "vram_gb", "devices",
-                                          "gpu_vendor")}
+                                          "gpu_vendor", "primary_gpu")}
         f["gpu_list"] = [int(x) for x in raw.getlist("gpu_list") if str(x).isdigit()]
         f["autostart"] = raw.get("autostart") == "on"
         f["cpu_fallback"] = raw.get("cpu_fallback") == "on"
@@ -831,7 +832,9 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                               priority=int(f["priority"] or 50),
                               vram_gb=float(f["vram_gb"]) if str(f["vram_gb"]).strip() and f["gpu_mode"] == "elastic" else 0,
                               cpu_fallback=f["cpu_fallback"] and (f["gpu_mode"] == "elastic"),
-                              vendor=f["gpu_vendor"] or "nvidia"),
+                              vendor=f["gpu_vendor"] or "nvidia",
+                              primary_gpu=(int(f["primary_gpu"]) if str(f["primary_gpu"]).strip().isdigit()
+                                           and f["gpu_vendor"] == "mixed" else None)),
                 autostart=f["autostart"], open_port=int(f["open_port"]) if str(f["open_port"]).strip() else None,
                 open_path=f["open_path"] or "/", shm_size=f["shm_size"] or None, user=f["user_spec"] or None,
                 memory_limit=f["memory_limit"] or None,
@@ -868,7 +871,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         loaded, err = svc.loaded(iid, cat, states)
         files, notes = llamaswap.local_model_files(inst)
         machine_gpus = [] if running else gpu_mod.query()[0]
-        preview_gpus = gpu_count or max(len([g for g in machine_gpus if g.vendor == inst.gpu.vendor]), 1)
+        preview_gpus = gpu_count or max(len([g for g in machine_gpus if inst.gpu.takes(g.index)]), 1)
         threads = cat.threads or 8
         return {"inst": inst, "cat": cat, "running": running, "gpu_count": gpu_count, "loaded": loaded,
                 "models_error": err, "files": files, "file_notes": notes, "missing": svc.missing_files(iid),
@@ -948,7 +951,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
     def offload_rows(rules: dict, vendor: str = "nvidia") -> list[dict]:
         """One form row per GPU count this machine can give a model server (1..number of its kind of
         GPUs), plus any count a saved rule mentions. Values are strings, as the form posts them."""
-        top = max([len([g for g in engine.snapshot().gpus if g.vendor == vendor]), 1] + [int(k) for k in rules])
+        top = max([len([g for g in engine.snapshot().gpus if vendor in (g.vendor, "mixed")]), 1] + [int(k) for k in rules])
         rows = []
         for n in range(1, top + 1):
             r = rules.get(n)
@@ -990,6 +993,10 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                                                "role", "thinking", "mtp", "mtp_draft", "split_mode", "tensor_split",
                                                "ttl", "gpus")}
         f |= {k: raw.get(k) == "on" for k in ("keep_loaded", "preload")}
+        # the box only shows on a mixed server; elsewhere the saved value stays as it was
+        old = next((x for x in store.catalog(iid).models if x.id == original), None)
+        f["spread_experts"] = (raw.get("spread_experts") == "on" if inst.gpu.vendor == "mixed"
+                               else old.spread_experts if old else True)
         posted = posted_offload(raw)
         f["offload_rows"] = offload_rows(posted, inst.gpu.vendor)
         try:
@@ -1003,7 +1010,8 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                                  thinking=f["thinking"] or "auto", mtp=int(f["mtp"] or 0), mtp_draft=f["mtp_draft"],
                                  split_mode=f["split_mode"] or "layer", tensor_split=f["tensor_split"],
                                  gpus=int(f["gpus"] or 0),
-                                 ttl=int(f["ttl"] or 0), keep_loaded=f["keep_loaded"], preload=f["preload"])
+                                 ttl=int(f["ttl"] or 0), keep_loaded=f["keep_loaded"], preload=f["preload"],
+                                 spread_experts=f["spread_experts"])
             msg = svc.save_model(iid, model, original)
         except (Problem, ValueError, ConfigError) as err:
             files, notes = llamaswap.local_model_files(inst)

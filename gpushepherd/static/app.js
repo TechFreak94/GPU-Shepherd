@@ -177,7 +177,7 @@
   });
 
   // show only the fields that fit the chosen GPU mode, busy check and model server
-  const toggles = { gpu_mode: "gpuMode", drain_check: "drainCheck", server: "server" };
+  const toggles = { gpu_mode: "gpuMode", gpu_vendor: "gpuVendor", drain_check: "drainCheck", server: "server" };
   function sync() {
     Object.entries(toggles).forEach(([name, key]) => {
       const sel = document.querySelector("[name=" + name + "]");

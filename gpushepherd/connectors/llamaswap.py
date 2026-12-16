@@ -9,6 +9,12 @@ the server currently has - e.g. "coder" = a big MoE model with 2 GPUs, a smaller
 
 A model that needs fewer GPUs than the server has runs on just those (CUDA_VISIBLE_DEVICES in
 its llama-swap entry, or GGML_VK_VISIBLE_DEVICES on AMD GPUs; see placement.py for which ones).
+
+A server on NVIDIA and AMD GPUs together (GpuPolicy vendor "mixed", llama.cpp's Vulkan build) runs
+every model through ORDER_SCRIPT, which asks llama-server for its devices and puts the main GPU
+first. A MoE model then keeps all its layers (attention, context) on the main GPU and its experts
+on the other GPUs, a run of layers on each, sized by their memory: only a few KB of activations
+cross between the cards per layer, instead of weights (Mixed).
 """
 from __future__ import annotations
 
@@ -16,6 +22,7 @@ import json
 import re
 import shlex
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -31,13 +38,100 @@ DETECT_SCRIPT = ("command -v llama-server || { [ -x /app/llama-server ] && echo 
                  "|| find / -name llama-server -type f 2>/dev/null | head -n 1")
 
 
+ORDER_SCRIPT = "/shepherd/vk-order.sh"      # where the container sees ORDER_SCRIPT_TEXT
+ORDER_SCRIPT_TEXT = r"""#!/bin/sh
+# Written by GPU Shepherd for a model server on NVIDIA and AMD GPUs together. Do not edit: it is
+# rewritten whenever the server starts.
+#
+#   vk-order.sh MAIN-GPU-NAME N RANGE1 ... RANGEN -- LLAMA-SERVER ARGS...
+#
+# Asks llama-server for its Vulkan devices, puts the one called MAIN-GPU-NAME first (else the first
+# NVIDIA one), then the others, biggest first. With N ranges (a MoE model), all layers stay on the
+# main GPU and the experts of RANGEi's layers ("3|4|5", or "-" for none) go to the i-th other GPU.
+main=$1; n=$2; shift 2
+ranges=""
+i=0
+while [ "$i" -lt "$n" ]; do ranges="$ranges $1"; shift; i=$((i + 1)); done
+[ "$1" = "--" ] && shift
+unset GGML_VK_VISIBLE_DEVICES
+order=$("$1" --list-devices 2>/dev/null | awk -v want="$main" '
+  match($0, /^[ 	]*Vulkan[0-9]+: /) {
+    dev = $1; sub(/:$/, "", dev); rest = substr($0, RSTART + RLENGTH)
+    mib = rest; sub(/.*\(/, "", mib); sub(/ MiB.*/, "", mib); name = rest; sub(/ \([0-9]+ MiB.*/, "", name)
+    k++; devs[k] = dev; mibs[k] = mib + 0; names[k] = name
+  }
+  END {
+    for (j = 1; j <= k; j++) if (!p && index(names[j], want)) p = j
+    for (j = 1; j <= k; j++) if (!p && index(names[j], "NVIDIA")) p = j
+    if (!p) exit 1
+    print devs[p]
+    m = 0
+    for (j = 1; j <= k; j++) if (j != p) { m++; od[m] = devs[j]; om[m] = mibs[j] }
+    for (a = 1; a <= m; a++) for (b = a + 1; b <= m; b++) if (om[b] > om[a]) {
+      t = od[a]; od[a] = od[b]; od[b] = t; t = om[a]; om[a] = om[b]; om[b] = t }
+    for (a = 1; a <= m; a++) print od[a]
+  }')
+if [ -z "$order" ]; then
+  echo "GPU Shepherd: llama-server found no NVIDIA GPU through Vulkan (does the container have the NVIDIA driver's graphics part?)" >&2
+  exit 1
+fi
+devices=$(printf '%s\n' "$order" | paste -sd, -)
+set -- "$@" --device "$devices"
+if [ "$n" -gt 0 ]; then
+  others=$(printf '%s\n' "$order" | sed 1d)
+  if [ "$(printf '%s\n' "$others" | grep -c .)" -lt "$n" ]; then
+    echo "GPU Shepherd: expected $n other GPUs besides the main one, llama-server sees: $devices" >&2
+    exit 1
+  fi
+  split=1
+  for d in $others; do split="$split,0"; done
+  set -- "$@" --tensor-split "$split"
+  i=1
+  for r in $ranges; do
+    d=$(printf '%s\n' "$others" | sed -n "${i}p")
+    [ "$r" != "-" ] && set -- "$@" --override-tensor "blk\.($r)\.ffn_.*_exps\.=$d"
+    i=$((i + 1))
+  done
+fi
+exec "$@"
+"""
+
+
+@dataclass
+class Mixed:
+    """A server on NVIDIA and AMD GPUs together (see the module docstring)."""
+    main: str                                   # the main GPU's name (Vulkan calls NVIDIA GPUs as nvidia-smi does)
+    others_mib: list[int]                       # the other GPUs' memory in MiB, biggest first
+    moe_layers: dict[str, int] = field(default_factory=dict)   # model id -> its layers, for MoE models
+
+
+def expert_ranges(layers: int, skip: int, others_mib: list[int]) -> list[str]:
+    """Which layers' experts go to each of the other GPUs: layers `skip` (those kept in system RAM by
+    --n-cpu-moe) to the last, split by the GPUs' memory, as "3|4|5" ("-" for a GPU that gets none)."""
+    todo = list(range(min(skip, layers), layers))
+    total = sum(others_mib)
+    if not todo or not total:
+        return ["-"] * len(others_mib)
+    exact = [len(todo) * m / total for m in others_mib]
+    counts = [int(x) for x in exact]
+    for k in sorted(range(len(exact)), key=lambda k: counts[k] - exact[k])[:len(todo) - sum(counts)]:
+        counts[k] += 1
+    out, at = [], 0
+    for c in counts:
+        out.append("|".join(str(n) for n in todo[at:at + c]) or "-")
+        at += c
+    return out
+
+
 def render(catalog: Catalog, gpu_count: int, threads: int, devices: dict[str, list[int]] | None = None,
-           names: list[str] | None = None, visible_env: str = "CUDA_VISIBLE_DEVICES") -> str:
+           names: list[str] | None = None, visible_env: str = "CUDA_VISIBLE_DEVICES",
+           mixed: Mixed | None = None) -> str:
     """llama-swap's config. `devices`: model id -> the GPUs (0 = the server's first) it runs on,
     for models that use fewer than all of them (placement.place). `names`: what CUDA calls the
     server's GPUs, in order (their UUIDs on WSL2, where the container can see every GPU); without
     them a model's GPUs are numbered from 0. `visible_env`: what tells llama.cpp which GPUs a model
-    uses (GGML_VK_VISIBLE_DEVICES for the Vulkan build on AMD GPUs)."""
+    uses (GGML_VK_VISIBLE_DEVICES for the Vulkan build on AMD GPUs). `mixed`: the server runs on
+    NVIDIA and AMD GPUs together (every model goes through ORDER_SCRIPT)."""
     server = catalog.llama_server or "/app/llama-server"
     auto_for: dict[str, list[str]] = {}
     for auto in catalog.auto_aliases:
@@ -82,6 +176,13 @@ def render(catalog: Catalog, gpu_count: int, threads: int, devices: dict[str, li
             args.append(m.sampling)
         if m.extra_args:
             args.append(m.extra_args)
+        if mixed is not None and gpu_count:
+            ranges = []
+            if m.spread_experts and mixed.moe_layers.get(m.id) and not m.tensor_split and mixed.others_mib:
+                skip = rule.cpu_moe if rule else 0
+                ranges = expert_ranges(mixed.moe_layers[m.id], skip, mixed.others_mib)
+            args = ["/bin/sh", ORDER_SCRIPT, shlex.quote(mixed.main), str(len(ranges)),
+                    *(shlex.quote(r) for r in ranges), "--"] + args
         entry: dict = {"name": m.name or m.id, "cmd": " ".join(args)}
         if m.description:
             entry["description"] = m.description

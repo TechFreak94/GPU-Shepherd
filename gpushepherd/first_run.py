@@ -10,7 +10,10 @@ installed with install.sh, which does this itself):
 It runs once: only when the data folder has no instances, and never again after that (a marker
 file), so deleting every instance doesn't bring the preset back. The files are filled in the same
 way as install.sh does (presets/README.md): fresh API keys and passwords, this machine's folders,
-autostart off. Downloads run in the same helper containers as the Models page (downloads.py), so a
+autostart off. The preset's model server follows this machine's GPUs (gpu_variant): a preset's
+gpu-rocm/, gpu-amd/ or gpu-mixed/ folder replaces its files of the same name on a machine with
+newer AMD GPUs only (all of them ones ROCm supports), other AMD GPUs only, or NVIDIA and AMD GPUs
+together. Downloads run in the same helper containers as the Models page (downloads.py), so a
 suggested model shows its progress there.
 """
 from __future__ import annotations
@@ -23,8 +26,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import model_library
-from .config import Store
+from . import gpu as gpu_mod, model_library
+from .config import Store, gpu_vendor
 from .downloads import Downloads
 
 log = logging.getLogger("gpushepherd")
@@ -55,6 +58,30 @@ def preset_field(d: Path, key: str) -> str:
     return ""
 
 
+def gpu_variant(gpus: list) -> tuple[str, list[int]]:
+    """Which of a preset's GPU folders fits a machine with these GPUs (gpu.Gpu), and for gpu-mixed
+    the GPUs its server gets: ("", []) with NVIDIA GPUs only (or none), ("gpu-rocm", []) with AMD
+    GPUs only that ROCm supports (gpu.ROCM_TARGETS), ("gpu-amd", []) with other AMD GPUs only (Polaris
+    and older run through Vulkan), ("gpu-mixed", [first NVIDIA GPU, every AMD GPU]) with both kinds.
+    The other NVIDIA GPUs stay free for the rest of the preset (ComfyUI). install.sh decides the same way."""
+    nvidia = sorted(g.index for g in gpus if gpu_vendor(g.index) == "nvidia")
+    amd = sorted(g.index for g in gpus if gpu_vendor(g.index) == "amd")
+    if amd and nvidia:
+        return "gpu-mixed", [nvidia[0], *amd]
+    if amd:
+        return ("gpu-rocm" if gpu_mod.rocm_ok([g for g in gpus if g.index in amd]) else "gpu-amd"), []
+    return "", []
+
+
+def preset_files(d: Path, part: str, variant: str) -> list[Path]:
+    """A preset's instances/ or catalogs/ files, with the variant folder's files in place of the
+    ones of the same name."""
+    files = {f.name: f for f in sorted((d / part).glob("*.yaml"))}
+    if variant:
+        files |= {f.name: f for f in sorted((d / variant / part).glob("*.yaml"))}
+    return [files[n] for n in sorted(files)]
+
+
 def create_preset(store: Store, preset: str | None = None, models_dir: str | None = None) -> Created | None:
     """Create the preset's instances in an empty data folder, once. Returns what it created."""
     preset = preset if preset is not None else os.environ.get("SHEPHERD_PRESET", "")
@@ -80,6 +107,13 @@ def create_preset(store: Store, preset: str | None = None, models_dir: str | Non
             ('HERMES_UID: "1000"', f'HERMES_UID: "{owner.st_uid}"'),
             ('HERMES_GID: "1000"', f'HERMES_GID: "{owner.st_gid}"'),
             (re.compile(r"^autostart: true", re.M), "autostart: false")]
+    variant, mixed_gpus = gpu_variant(gpu_mod.query(max_age=0)[0])
+    if variant == "gpu-rocm" and not (d / variant).is_dir():
+        variant = "gpu-amd"                     # a preset without a ROCm folder: its Vulkan one
+    if variant and not (d / variant).is_dir():
+        variant = ""
+    if mixed_gpus:                              # gpu-mixed's placeholder: this machine's GPUs
+        subs.append(("gpus: [0, 100]", f"gpus: [{', '.join(map(str, mixed_gpus))}]"))
 
     def fill(src: Path, dest: Path, mode: int | None) -> None:
         if dest.exists():
@@ -96,7 +130,7 @@ def create_preset(store: Store, preset: str | None = None, models_dir: str | Non
         os.chmod(dest, mode if mode is not None else src.stat().st_mode & 0o777)
 
     for part in ("instances", "catalogs"):
-        for f in sorted((d / part).glob("*.yaml")):
+        for f in preset_files(d, part, variant):
             fill(f, root / part / f.name, 0o600)
     for f in sorted(p for p in (d / "appdata").rglob("*") if p.is_file()):
         fill(f, root / f.relative_to(d), 0o600 if f.suffix == ".yaml" else None)
@@ -113,8 +147,9 @@ def create_preset(store: Store, preset: str | None = None, models_dir: str | Non
                 os.makedirs(host, exist_ok=True)
                 os.chown(host, owner.st_uid, owner.st_gid)
     name = preset_field(d, "name") or d.name
-    log.warning("First start: created the %r preset (nothing starts until you press Start). Notes: %s",
-                name, root / "PRESET_NOTES.txt")
+    log.warning("First start: created the %r preset%s (nothing starts until you press Start). Notes: %s",
+                name, {"gpu-amd": " for AMD GPUs", "gpu-mixed": " for NVIDIA and AMD GPUs"}.get(variant, ""),
+                root / "PRESET_NOTES.txt")
     return Created(d, name, models)
 
 

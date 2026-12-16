@@ -125,14 +125,14 @@ def test_look_then_start_with_confirm(stack):
     assert {i["id"] for i in insts} >= {"llm", "comfyui"}
 
     started, err = call(client, "start_instance", id="llm")
-    assert not err and started["job"]["title"] == "Starting Llama Swap"
+    assert not err and started["job"]["title"] == "Starting CUDA-Swap"
     wait(app)
     job, _ = call(client, "get_job", job_id=started["job"]["id"])
     assert job["status"] == "done" and job["log"]
 
     # it would restart Llama Swap: nothing happens until the user agrees
     plan, err = call(client, "start_instance", id="comfyui")
-    assert not err and plan["needs_confirm"] and any("Restart Llama Swap" in x for x in plan["plan"])
+    assert not err and plan["needs_confirm"] and any("Restart CUDA-Swap" in x for x in plan["plan"])
     assert app.state.jobs.current is None
     done, err = call(client, "start_instance", id="comfyui", confirm=True)
     assert not err and "job" in done

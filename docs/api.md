@@ -46,7 +46,7 @@ always need the token, so another web page can't make your browser change anythi
 
 | Request | Answer |
 |---|---|
-| `GET /api/v1/state` | Version, GPUs (memory in MiB, utilisation, `users`), host CPU and RAM, each instance's `running`, `gpus` and GPU `policy`, the running change (`job`) and what it waits for (`waiting_for`), files that couldn't be read (`problems`). `GET /api/state` answers the same (the older address). |
+| `GET /api/v1/state` | Version, GPUs (memory in MiB, utilisation, `users`), host CPU and RAM, each instance's `running`, `gpus` and GPU `policy`, the NVIDIA driver (`nvidia_driver`: `loaded` and `installed` versions, `restart_needed`, `auto_updates_held`, `updates_waiting`), the running change (`job`) and what it waits for (`waiting_for`), files that couldn't be read (`problems`). `GET /api/state` answers the same (the older address). |
 
 ## Instances
 
@@ -97,7 +97,7 @@ GPU Shepherd makes one change at a time. Each start, stop, restart, delete and a
 |---|---|
 | `GET /api/v1/apps` | The apps: `key`, `title`, `group`, `blurb`, `needs`, `needs_llm_server`, `installed` (instance IDs), `also_installs` (helpers it comes with, e.g. LibreChat's database), `after_install` (the step left to do in the app itself), `experimental` (why it is marked Experimental, or empty), `license` and `docs` (its project page). |
 | `GET /api/v1/apps/{key}` | One app, the `answers` its install form starts with, and the `choices` for `gpu`, `offload`, `server`, `comfyui`, `speech` and the model files. |
-| `POST /api/v1/apps/{key}/install` | Install it (`201`). The body holds only the answers that differ from the defaults, e.g. `{"gpu": "pin:1", "port": 8189}` or `{"chat_file": "Qwen3-8B-Q4_K_M.gguf"}`. For apps that use a model server, `"server": "new"` installs a Llama Swap server with it. Answers `instance`, `models`, `llm_server` (the one installed with it), `companions` (helper instances installed with it) and `downloads` (suggested models it started downloading). |
+| `POST /api/v1/apps/{key}/install` | Install it (`201`). The body holds only the answers that differ from the defaults, e.g. `{"gpu": "pin:1", "port": 8189}` or `{"chat_file": "Qwen3-8B-Q4_K_M.gguf"}`. For apps that use a model server, `"server": "new"` installs a CUDA-Swap server with it. Answers `instance`, `models`, `llm_server` (the one installed with it), `companions` (helper instances installed with it) and `downloads` (suggested models it started downloading). |
 | `POST /api/v1/apps/{key}/instance` | The instance an install would make, without saving it (*Manual*): change it and `PUT` it. |
 
 The answers are the install form's fields: `name`, `id`, `port`, `gpu` (`one`, `all`, `up:N` (at most N),
@@ -225,6 +225,8 @@ buttons (see [Updating from the dashboard](cli.md#updating-from-the-dashboard)).
 | `POST /api/v1/updates/branch` | `{"branch": "feature-x"}`: follow that branch (one listed in `branches` of `GET /api/v1/updates`) and rebuild (`202`). |
 | `GET /api/v1/updates/log` | The log of the last check or update. |
 | `POST /api/v1/updates/credentials` | `{"user": "...", "token": "github_pat_..."}` to save a GitHub token for a private repository, or `{"clear": true}`. |
+| `GET /api/v1/os-updates` | The server's waiting system updates as the host last reported them: `supported`, `manager`, `distro`, `waiting`, `installable`, `held`, `security`, `packages` (`name`, `version`, `old`, `security`, `kind`, `held`), `restart_needed`, `restart_packages`, `auto_security`, `driver_hold`, `busy`, `run`, `message`, `checked_at`, `lists_at`, `service`, `command` (to run on the host when `service` is off). |
+| `POST /api/v1/os-updates/{action}` | `refresh`, `check` (ask the mirrors), `install` (all but the held NVIDIA driver and kernel) or `install-all` (`202`). Needs dashboard updates; apt only. |
 | `GET /api/v1/tailscale` | Tailscale on the host: `installed`, `state` (`Running`, `NeedsLogin`, `Stopped`...), `connected`, `name`, `ips`, `tailnet`, `https`, `https_available`, `login_url` (while logging in), `dashboard_urls`, `busy`, `run`, `message`, `service`, `wsl`. |
 | `POST /api/v1/tailscale/{action}` | `refresh`, `install`, `up` (log in or connect), `down`, `https-on`, `https-off` or `logout` (`202`). Needs dashboard updates; the host does the work. |
 | `GET /api/v1/power` | What is running (`running`) and whether the host can restart or shut down (`host`, else `hint` says why). |

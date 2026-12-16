@@ -145,7 +145,7 @@
       <div class="fact">
         <dt>GPU {% call info(i.id ~ "-gpu", "GPU") -%}
           {% if c.running and c.assigned %}<span class="tl"><strong>{{ c.assigned|map(attribute="name")|unique|join(", ") }}</strong>{% if c.vram_total %}: {{ "%.1f"|format(c.vram_used / 1024) }} GB of video memory in use{% endif %}</span>{% endif %}
-          <span class="tl">{% if g.mode == "fixed" %}Always uses {{ gpu_text(g.gpus) }}.
+          <span class="tl">{% if g.mode == "fixed" %}Always uses {{ gpu_text(g.gpus) }}{% if g.vendor == "mixed" and g.primary is not none %}; {{ gpu_label(g.primary) }} is the main one{% endif %}.
             {%- elif g.mode == "elastic" %}Uses {% if g.vendor == "amd" %}AMD GPUs: {% endif %}{% if not g.max_gpus %}{{ g.min_gpus }} or more GPUs{% elif g.max_gpus == g.min_gpus %}exactly {{ g.min_gpus }} GPU{{ "s" if g.min_gpus > 1 }}{% else %}{{ g.min_gpus }} to {{ g.max_gpus }} GPUs{% endif %}{% if g.max_gpus != g.min_gpus %}, and gives extra ones up when another instance needs them{% endif %}.
             {%- else %}Does not use a GPU.{% endif %}
             {%- if g.vram_gb %} Shares its GPU with other apps that have a video memory budget: it may use up to {{ "%g"|format(g.vram_gb) }} GB.{% endif %}
@@ -248,7 +248,7 @@
 {% else %}
   <div class="card empty">
     <h2>No instances yet</h2>
-    <p class="muted">Install a Llama Swap server, a chat or agent app (Open WebUI, Hermes Agent) or ComfyUI from the App Center.</p>
+    <p class="muted">Install a model server (CUDA-Swap or another), a chat or agent app (Open WebUI, Hermes Agent) or ComfyUI from the App Center.</p>
     <div class="btns" style="justify-content:center"><a class="btn primary" href="/apps">Open the App Center</a></div>
   </div>
 {% endfor %}
