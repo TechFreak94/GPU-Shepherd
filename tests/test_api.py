@@ -61,11 +61,11 @@ def test_token_required(stack):
 def test_start_asks_before_moving_others(stack):
     app, client, backend, _ = stack
     r = client.post("/api/v1/instances/llm/start")
-    assert r.status_code == 202 and r.json()["job"]["title"] == "Starting Llama Swap"
+    assert r.status_code == 202 and r.json()["job"]["title"] == "Starting CUDA-Swap"
     wait(app)
     assert client.post("/api/v1/instances/llm/start").json()["noop"] is True
     r = client.post("/api/v1/instances/comfyui/start")
-    assert r.status_code == 409 and r.json()["needs_confirm"] and any("Restart Llama Swap" in x for x in r.json()["plan"])
+    assert r.status_code == 409 and r.json()["needs_confirm"] and any("Restart CUDA-Swap" in x for x in r.json()["plan"])
     assert client.post("/api/v1/instances/comfyui/start", json={"confirm": "false"}).status_code == 409   # not a yes
     r = client.post("/api/v1/instances/comfyui/start", json={"confirm": True})
     assert r.status_code == 202
@@ -230,7 +230,7 @@ def test_cli_status_start_and_set(run, stack):
     assert code == 0 and "GPU 0  Test GPU" in text and "llm" in text
     assert run("start", "llm")[0] == 0
     code, text = run("start", "comfyui")
-    assert code == 1 and "Restart Llama Swap" in text and "Nothing changed" in text
+    assert code == 1 and "Restart CUDA-Swap" in text and "Nothing changed" in text
     code, text = run("start", "comfyui", "-y")
     assert code == 0 and "Done." in text and backend.containers["shepherd-comfyui"].gpus == [0]
     code, text = run("set", "comfyui", "gpu.priority=70", "autostart=false", "env=A=1;B=two", "ports=8188:8188;9999:9")

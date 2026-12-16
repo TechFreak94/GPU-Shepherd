@@ -338,6 +338,23 @@ done
 if [ "$AMD_GPUS" -gt 0 ] && [ "$HAS_NVIDIA_HW" -eq 0 ] && [ "$HAS_DRIVER" -eq 0 ] && [ "$WSL" -eq 0 ]; then
     AMD_ONLY=1
 fi
+# Whether every AMD GPU is one ROCm-Swap's image is built for (gpu.ROCM_TARGETS: RX 6800/6900,
+# RX 7000 and 9000 series, Instinct), from the driver's compute topology: gfx_target_version is
+# major * 10000 + minor * 100 + stepping (110000 = gfx1100). Older cards such as Polaris use Vulkan.
+AMD_ROCM=0
+if [ "$AMD_GPUS" -gt 0 ]; then
+    rocm_gpus=0
+    for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
+        v=$(awk '$1 == "gfx_target_version" {print $2}' "$p" 2>/dev/null)
+        case "$v" in ""|0) continue ;; esac
+        case "$v" in
+            90008|90010|90402|100300|110000|110001|110002|110500|110501|120000|120001)
+                rocm_gpus=$((rocm_gpus + 1)) ;;
+            *) rocm_gpus=-999 ;;
+        esac
+    done
+    [ "$rocm_gpus" -ne "$AMD_GPUS" ] || AMD_ROCM=1
+fi
 
 say "This machine has:"
 if [ "$HAS_DRIVER" -eq 1 ]; then
@@ -346,7 +363,10 @@ if [ "$HAS_DRIVER" -eq 1 ]; then
 elif [ "$AMD_ONLY" -eq 0 ]; then
     item "$NO" "no working NVIDIA driver"
 fi
-[ "$AMD_GPUS" -eq 0 ] || item "$OK" "$AMD_GPUS AMD GPU(s) with the amdgpu driver (used through Vulkan; experimental)"
+if [ "$AMD_GPUS" -gt 0 ]; then
+    if [ "$AMD_ROCM" -eq 1 ]; then amd_via="ROCm"; else amd_via="Vulkan"; fi
+    item "$OK" "$AMD_GPUS AMD GPU(s) with the amdgpu driver (used through $amd_via; experimental)"
+fi
 status() { if [ "$1" -eq 1 ]; then item "$OK" "$2"; else item "$NO" "no $2"; fi; }
 status "$HAS_DOCKER" "Docker"
 [ "$DOCKER_IS_PODMAN" -eq 0 ] || item "$NO" "a docker command from Podman (podman-docker), not Docker"
@@ -776,9 +796,9 @@ if [ "$HAS_COMPOSE_FILE" -eq 1 ]; then
 else
     plan+=("Write compose.yaml: settings in $DATA_DIR, port $PORT, models: ${MODELS_DIR:-none}")
 fi
-# A preset's model server follows the GPUs (as first_run.gpu_variant does): its gpu-amd/ folder on a
-# machine with AMD GPUs only (the Vulkan Llama Swap), its gpu-mixed/ folder with NVIDIA and AMD GPUs
-# (the NVIDIA + AMD one, on the first NVIDIA GPU and every AMD GPU; AMD GPUs are numbered from 100),
+# A preset's model server follows the GPUs (as first_run.gpu_variant does): its gpu-rocm/ folder on a
+# machine with only AMD GPUs that ROCm supports (ROCm-Swap), its gpu-amd/ folder with other AMD GPUs
+# only (Vulkan-Swap), its gpu-mixed/ folder with NVIDIA and AMD GPUs (Omni-Swap, on the first NVIDIA GPU and every AMD GPU; AMD GPUs are numbered from 100),
 # its own files with NVIDIA GPUs only. Files there replace the preset's files of the same name.
 PRESET_VARIANT=""; MIXED_GPUS=""
 if [ "$PRESET" != none ] && [ "$AMD_GPUS" -gt 0 ]; then
@@ -787,12 +807,14 @@ if [ "$PRESET" != none ] && [ "$AMD_GPUS" -gt 0 ]; then
         MIXED_GPUS="0$(for ((i = 0; i < AMD_GPUS; i++)); do printf ', %d' $((100 + i)); done)"
     else
         [ ! -d "$PRESET/gpu-amd" ] || PRESET_VARIANT=gpu-amd
+        [ "$AMD_ROCM" -eq 0 ] || [ ! -d "$PRESET/gpu-rocm" ] || PRESET_VARIANT=gpu-rocm
     fi
 fi
 if [ "$PRESET" != none ]; then
     case "$PRESET_VARIANT" in
-        gpu-amd)   for_gpus=", its model server set up for AMD GPUs (Vulkan)" ;;
-        gpu-mixed) for_gpus=", its model server set up for NVIDIA and AMD GPUs together (experimental)" ;;
+        gpu-rocm)  for_gpus=", its model server set up for AMD GPUs (ROCm-Swap, experimental)" ;;
+        gpu-amd)   for_gpus=", its model server set up for AMD GPUs (Vulkan-Swap)" ;;
+        gpu-mixed) for_gpus=", its model server set up for NVIDIA and AMD GPUs together (Omni-Swap, experimental)" ;;
         *)         for_gpus="" ;;
     esac
     plan+=("Create the instances of the \"$PRESET_NAME\" preset$for_gpus, with new API keys and passwords (nothing starts yet)")

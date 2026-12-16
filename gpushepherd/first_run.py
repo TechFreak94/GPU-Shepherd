@@ -11,8 +11,9 @@ It runs once: only when the data folder has no instances, and never again after 
 file), so deleting every instance doesn't bring the preset back. The files are filled in the same
 way as install.sh does (presets/README.md): fresh API keys and passwords, this machine's folders,
 autostart off. The preset's model server follows this machine's GPUs (gpu_variant): a preset's
-gpu-amd/ or gpu-mixed/ folder replaces its files of the same name on a machine with AMD GPUs only,
-or with NVIDIA and AMD GPUs together. Downloads run in the same helper containers as the Models page (downloads.py), so a
+gpu-rocm/, gpu-amd/ or gpu-mixed/ folder replaces its files of the same name on a machine with
+newer AMD GPUs only (all of them ones ROCm supports), other AMD GPUs only, or NVIDIA and AMD GPUs
+together. Downloads run in the same helper containers as the Models page (downloads.py), so a
 suggested model shows its progress there.
 """
 from __future__ import annotations
@@ -59,14 +60,17 @@ def preset_field(d: Path, key: str) -> str:
 
 def gpu_variant(gpus: list) -> tuple[str, list[int]]:
     """Which of a preset's GPU folders fits a machine with these GPUs (gpu.Gpu), and for gpu-mixed
-    the GPUs its server gets: ("", []) with NVIDIA GPUs only (or none), ("gpu-amd", []) with AMD
-    GPUs only, ("gpu-mixed", [first NVIDIA GPU, every AMD GPU]) with both. The other NVIDIA GPUs
-    stay free for the rest of the preset (ComfyUI). install.sh decides the same way."""
+    the GPUs its server gets: ("", []) with NVIDIA GPUs only (or none), ("gpu-rocm", []) with AMD
+    GPUs only that ROCm supports (gpu.ROCM_TARGETS), ("gpu-amd", []) with other AMD GPUs only (Polaris
+    and older run through Vulkan), ("gpu-mixed", [first NVIDIA GPU, every AMD GPU]) with both kinds.
+    The other NVIDIA GPUs stay free for the rest of the preset (ComfyUI). install.sh decides the same way."""
     nvidia = sorted(g.index for g in gpus if gpu_vendor(g.index) == "nvidia")
     amd = sorted(g.index for g in gpus if gpu_vendor(g.index) == "amd")
     if amd and nvidia:
         return "gpu-mixed", [nvidia[0], *amd]
-    return ("gpu-amd", []) if amd else ("", [])
+    if amd:
+        return ("gpu-rocm" if gpu_mod.rocm_ok([g for g in gpus if g.index in amd]) else "gpu-amd"), []
+    return "", []
 
 
 def preset_files(d: Path, part: str, variant: str) -> list[Path]:
@@ -104,6 +108,8 @@ def create_preset(store: Store, preset: str | None = None, models_dir: str | Non
             ('HERMES_GID: "1000"', f'HERMES_GID: "{owner.st_gid}"'),
             (re.compile(r"^autostart: true", re.M), "autostart: false")]
     variant, mixed_gpus = gpu_variant(gpu_mod.query(max_age=0)[0])
+    if variant == "gpu-rocm" and not (d / variant).is_dir():
+        variant = "gpu-amd"                     # a preset without a ROCm folder: its Vulkan one
     if variant and not (d / variant).is_dir():
         variant = ""
     if mixed_gpus:                              # gpu-mixed's placeholder: this machine's GPUs

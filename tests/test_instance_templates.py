@@ -117,7 +117,7 @@ def test_renamed_apps():
     """The chat and coding model servers are one Llama Swap now; old keys and instances still find it."""
     assert tpl.get("llm-chat") is tpl.get("llm-coder") is tpl.get("llm-server")
     assert [x.key for x in tpl.TEMPLATES if x.kind == "llama-swap"] == ["llm-server", "llm-server-vulkan",
-                                                                                "llm-server-mixed"]
+                                                                                "llm-server-rocm", "llm-server-mixed"]
 
 
 def test_auto_offload():
@@ -180,7 +180,7 @@ def test_installed_counts_older_instances():
            "c": Instance(id="c", name="C", image="x", kind="llama-swap", app="llm-coder"),
            "d": Instance(id="d", name="D", image="x", app="hermes")}
     got = {k: [i.id for i in v] for k, v in tpl.installed(old).items()}
-    assert got == {"llm-server": ["b", "c"], "comfyui": ["a"], "open-webui": [], "hermes": ["d"],
+    assert got == {"llm-server": ["b", "c"], "comfyui": ["a"], "open-webui": [], "hermes": ["d"], "llm-server-rocm": [],
                    "librechat": [], "anythingllm": [], "langflow": [], "ollama": [], "invokeai": [],
                    "speaches": [], "vllm": [], "sillytavern": [], "open-notebook": [], "opencode": [],
                    "llm-server-vulkan": [], "llm-server-mixed": []}

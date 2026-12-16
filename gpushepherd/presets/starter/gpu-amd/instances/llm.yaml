@@ -1,10 +1,11 @@
 # The Llama Swap on a machine with AMD GPUs only (the installer picks this over instances/llm.yaml):
 # llama.cpp's Vulkan build, which needs no ROCm, so older cards such as Polaris (RX 470/480/570/580)
-# work as well as newer ones. Elastic over the AMD GPUs, as the App Center's Llama Swap (Vulkan):
+# work as well as newer ones. Elastic over the AMD GPUs, as the App Center's Vulkan-Swap:
 # it splits a model across every free AMD GPU, layer by layer, and runs on the CPU (slower) when it
 # has none. The id stays "llm", so Open WebUI finds it at http://llm:8080/v1 as before.
 id: llm
-name: Llama Swap (Vulkan)
+name: Vulkan-Swap
+app: llm-server-vulkan
 description: llama-swap with Qwen3.5 9B (chat) and Qwen3 Embedding (documents), on AMD GPUs through Vulkan
 kind: llama-swap
 image: ghcr.io/mostlygeek/llama-swap:vulkan

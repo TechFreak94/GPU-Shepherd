@@ -22,6 +22,16 @@ from .connectors import llamaswap
 from .scheduler import Plan, gpu_text, plan as make_plan, start_order
 
 
+def rocm(inst: Instance) -> bool:
+    """Whether the instance runs a ROCm image (ROCm-Swap, or any image tagged rocm) on AMD GPUs."""
+    return "rocm" in inst.image.rsplit("/", 1)[-1].partition(":")[2].lower()
+
+
+def visible_env(inst: Instance) -> str:
+    """What tells llama.cpp on AMD GPUs which of the server's GPUs a model uses."""
+    return "HIP_VISIBLE_DEVICES" if rocm(inst) else "GGML_VK_VISIBLE_DEVICES"
+
+
 @dataclass
 class Snapshot:
     instances: dict[str, Instance]
@@ -275,6 +285,8 @@ class Engine:
             if nodes is None:
                 raise RuntimeError(f"can't find the render node (/dev/dri/renderD...) of {gpu_text(amd)}")
             devices += [n for n in nodes if n not in devices]
+            if rocm(inst) and "/dev/kfd" not in devices:
+                devices.append("/dev/kfd")      # ROCm's compute interface, beside the render nodes
         mixed = None
         if inst.gpu.vendor == "mixed" and inst.kind == "llama-swap" and gpus:
             # NVIDIA's Vulkan driver comes into the container with the driver's graphics part
@@ -298,7 +310,7 @@ class Engine:
             if mixed is not None:
                 mixed.moe_layers = self.moe_layers(inst, catalog)
             text = llamaswap.render(catalog, len(gpus), threads, self.placement(inst, catalog, gpus), names,
-                                    "GGML_VK_VISIBLE_DEVICES" if amd else "CUDA_VISIBLE_DEVICES", mixed)
+                                    visible_env(inst) if amd else "CUDA_VISIBLE_DEVICES", mixed)
             out = self.store.generated_dir(inst.id) / "llama-swap.yaml"
             out.write_text(text, encoding="utf-8")
             host_file = str(self.host_data_dir / "generated" / inst.id / "llama-swap.yaml")
