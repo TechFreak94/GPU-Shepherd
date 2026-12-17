@@ -1755,7 +1755,7 @@ class Shepherd:
     @checked
     def save_model(self, iid: str, model: CatalogModel, original: str = "", check: bool = True) -> str:
         """Add a model, or replace `original` (renaming it when the ID changed; auto tags follow).
-        A tag another model has moves to this one.
+        A tag another model has moves to this one; so does an auto tag without GPU rules.
         A model set up by hand is checked against this machine first (see check_model)."""
         inst, cat = self.server(iid)
         model = CatalogModel.model_validate(model.model_dump())
@@ -1766,11 +1766,17 @@ class Shepherd:
         elif original and not any(m.id == original for m in cat.models):
             raise Problem(f"no model '{original}'", status=404)
         models = [m.model_copy(deep=True) for m in cat.models if m.id != (original or model.id)]
-        autos = {a.alias for a in cat.auto_aliases}
-        if clash := [a for a in model.aliases if a in autos]:
-            raise Problem(f"'{clash[0]}' is an auto tag. Change which model it points at under Auto tags, "
-                          "or remove the auto tag first.", "warn", 422)
         moved = []
+        for auto in cat.auto_aliases:            # an auto tag given here points at this model from now on
+            if auto.alias not in model.aliases:
+                continue
+            if auto.rules:
+                raise Problem(f"'{auto.alias}' is an auto tag that picks a model by how many GPUs there are. "
+                              "Change its models under Auto tags on the Models page.", "warn", 422)
+            model.aliases = [a for a in model.aliases if a != auto.alias]
+            if auto.default_model != (original or model.id):
+                moved.append(f"Auto tag {auto.alias} now points at {model.id} (was {auto.default_model}).")
+            auto.default_model = original or model.id   # a rename below follows it
         for m in models:                         # a tag moves here from the model that had it
             if taken := [a for a in m.aliases if a in model.aliases]:
                 m.aliases = [a for a in m.aliases if a not in taken]

@@ -944,6 +944,7 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
         files, notes = llamaswap.local_model_files(inst)
         f = m.model_dump() if m else CatalogModel(id="new", file="/models/new.gguf").model_dump() | {"id": "", "file": ""}
         f["aliases_text"] = ", ".join(f.get("aliases") or [])
+        f["auto_tags"] = [a.alias for a in cat.auto_aliases if m and a.default_model == m.id and not a.rules]
         f["offload_rows"] = offload_rows({r.min_gpus: r for r in (m.offload if m else [])}, inst.gpu.vendor)
         return page(request, "model_form.html", inst=inst, f=f, editing=bool(m), files=files, file_notes=notes,
                     error="")
