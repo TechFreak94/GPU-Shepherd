@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import model_library
 from .connectors import comfyui
+from .connectors.llamaswap import agent_context, agent_limits
 from .config import (Catalog, CatalogModel, ConfigError, GpuPolicy, Instance, OffloadRule, PortMap, VolumeMap,
                      MODEL_ID, SLUG, gpu_label, gpu_vendor)
 
@@ -1013,20 +1014,15 @@ def _sillytavern_images(a: dict, m: Machine) -> dict | None:
 OPENCODE_PROVIDER = "local"
 
 
-def agent_context(ctx: int) -> int:
-    """The context an agent app is told a model has: a tenth less than the server's, so its token
-    count (which differs a little from the server's) and its own summary request still fit when it
-    compacts a long session just in time."""
-    return ctx - ctx // 10
-
-
 def opencode_models(info: dict) -> dict[str, dict]:
     """OpenCode's entries for a model server's chat models and auto tags, with their context limits
     (without one OpenCode never compacts a session and runs into the server's context size)."""
     models = dict(info.get("models") or {})
     models.setdefault(info.get("default_model") or "chat", info.get("ctx") or 0)
-    return {name: {"name": name} | ({"limit": {"context": agent_context(ctx), "output": min(ctx // 4, 16384)}}
-                                    if ctx else {}) for name, ctx in models.items()}
+    def limit(ctx: int) -> dict:
+        lim = agent_limits(ctx)
+        return {"limit": {"context": lim["max_input_tokens"], "output": lim["max_output_tokens"]}}
+    return {name: {"name": name} | (limit(ctx) if ctx else {}) for name, ctx in models.items()}
 
 
 def _opencode_config(info: dict) -> str:

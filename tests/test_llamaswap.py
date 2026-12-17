@@ -32,6 +32,15 @@ def test_render_is_valid_llama_swap_config():
     assert "sk-test" not in render(catalog(), 1, 8)          # the key is passed as env, never written
 
 
+def test_chat_models_list_their_limits_for_agent_apps():
+    cat = catalog()
+    cat.models.append(CatalogModel(id="embed", file="/models/e.gguf", role="embed"))
+    models = yaml.safe_load(render(cat, 1, 8))["models"]
+    assert models["qwen"]["metadata"] == {"max_input_tokens": 117965, "max_output_tokens": 16384}
+    assert models["muse"]["metadata"] == {"max_input_tokens": 29492, "max_output_tokens": 8192}
+    assert "metadata" not in models["embed"]
+
+
 def test_auto_alias_follows_gpu_count():
     one = yaml.safe_load(render(catalog(), 1, 8))["models"]
     two = yaml.safe_load(render(catalog(), 2, 8))["models"]
