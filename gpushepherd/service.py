@@ -1755,6 +1755,7 @@ class Shepherd:
     @checked
     def save_model(self, iid: str, model: CatalogModel, original: str = "", check: bool = True) -> str:
         """Add a model, or replace `original` (renaming it when the ID changed; auto tags follow).
+        A tag another model has moves to this one.
         A model set up by hand is checked against this machine first (see check_model)."""
         inst, cat = self.server(iid)
         model = CatalogModel.model_validate(model.model_dump())
@@ -1764,7 +1765,16 @@ class Shepherd:
             original = model.id
         elif original and not any(m.id == original for m in cat.models):
             raise Problem(f"no model '{original}'", status=404)
-        models = [m for m in cat.models if m.id != (original or model.id)]
+        models = [m.model_copy(deep=True) for m in cat.models if m.id != (original or model.id)]
+        autos = {a.alias for a in cat.auto_aliases}
+        if clash := [a for a in model.aliases if a in autos]:
+            raise Problem(f"'{clash[0]}' is an auto tag. Change which model it points at under Auto tags, "
+                          "or remove the auto tag first.", "warn", 422)
+        moved = []
+        for m in models:                         # a tag moves here from the model that had it
+            if taken := [a for a in m.aliases if a in model.aliases]:
+                m.aliases = [a for a in m.aliases if a not in taken]
+                moved.append(f"Moved {', '.join(taken)} from {m.id}.")
         if original and original != model.id:
             for auto in cat.auto_aliases:        # follow a rename
                 if auto.default_model == original:
@@ -1777,7 +1787,7 @@ class Shepherd:
         cat = Catalog.model_validate({**cat.model_dump(), "models": [m.model_dump() for m in models],
                                       "auto_aliases": [a.model_dump() for a in cat.auto_aliases]})
         self.store.save_catalog(cat)
-        return " ".join([f"Saved {model.id}.", *notes])
+        return " ".join([f"Saved {model.id}.", *moved, *notes])
 
     def model_resources(self, iid: str) -> dict[str, dict]:
         """For each model in the catalogue: its size on disk, the memory it needs to run whole
