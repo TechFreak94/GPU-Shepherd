@@ -97,6 +97,20 @@ exec "$@"
 """
 
 
+
+def agent_context(ctx: int) -> int:
+    """The context an agent app is told a model has: a tenth less than the server's, so its token
+    count (which differs a little from the server's) and its own summary request still fit when it
+    compacts a long session just in time."""
+    return ctx - ctx // 10
+
+
+def agent_limits(ctx: int) -> dict[str, int]:
+    """A chat model's limits for agent apps, as llama-swap lists them under meta.llamaswap in
+    /v1/models: OpenCode's model discovery plugin (opencode-models-discovery) reads them, so a
+    model it finds there gets the right context even before it is loaded."""
+    return {"max_input_tokens": agent_context(ctx), "max_output_tokens": min(ctx // 4, 16384)}
+
 @dataclass
 class Mixed:
     """A server on NVIDIA and AMD GPUs together (see the module docstring)."""
@@ -186,6 +200,8 @@ def render(catalog: Catalog, gpu_count: int, threads: int, devices: dict[str, li
         entry: dict = {"name": m.name or m.id, "cmd": " ".join(args)}
         if m.description:
             entry["description"] = m.description
+        if m.role == "chat":                 # read from /v1/models by agent apps that list the server's models
+            entry["metadata"] = agent_limits(m.ctx_size)
         aliases = list(m.aliases) + auto_for.get(m.id, [])
         if aliases:
             entry["aliases"] = aliases

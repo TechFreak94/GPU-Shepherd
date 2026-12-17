@@ -11,6 +11,7 @@
   </div>
   <div class="btns">
     <a class="btn" href="/">Back</a>
+    <a class="btn" href="#auto-tags">Auto tags</a>
     <a class="btn primary" href="/instances/{{ inst.id }}/models/edit">Add model</a>
   </div>
 </div>
@@ -37,7 +38,7 @@
         {% set rs = resources.get(m.id) %}
         <td class="small {{ '' if not rs or rs.ok else 'warn-text' }}">{% if rs %}{% if rs.disk_gb %}{{ rs.disk_gb }} GB on disk<br><span class="muted">needs {{ rs.need_gb }} GB to run</span><br>{% endif %}{{ rs.text }}{% endif %}</td>
         <td class="small">{% for a in m.aliases %}<span class="tag">{{ a }}</span>{% endfor %}
-          {% for alias, target in resolved.items() if target == m.id %}<span class="tag accent">{{ alias }}</span>{% endfor %}</td>
+          {% for alias, target in resolved.items() if target == m.id %}<a class="tag accent" href="#auto-tags" title="Auto tag: change which model it uses under Auto tags">{{ alias }}</a>{% endfor %}</td>
         <td class="small">
           {% if m.id in loading %}<span class="busy-t">loading…</span>
           {% elif m.id in loaded %}<span class="pill on">loaded</span>
@@ -114,7 +115,7 @@
   <div class="actions"><button class="primary" type="submit">Add and download</button></div>
 </form>
 
-<h3>Auto tags</h3>
+<h3 id="auto-tags">Auto tags</h3>
 <form class="card" hx-post="/instances/{{ inst.id }}/catalog/auto">
   <p class="small muted" style="margin-top:0">A tag that points at different models depending on how many GPUs this server has right now.
     Point Hermes or other clients at it and they always get the model that fits. Rules: <span class="mono">2=qwen3-coder-next</span> means "with 2 or more GPUs use qwen3-coder-next".

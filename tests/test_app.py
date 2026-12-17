@@ -182,6 +182,15 @@ def test_model_catalogue_editing(stack):
                                                                      "file": "gemma.gguf", "ctx_size": "100"})
     assert "error-box" in bad.text
 
+    # a tag another model has moves to the model it is given to
+    r = client.post("/instances/llm/models/save", headers=HX, data={
+        "original_id": "gemma4-26b", "id": "gemma4-26b", "name": "Gemma 4 26B", "file": "/models/gemma.gguf",
+        "ctx_size": "65536", "parallel": "1", "kv_cache": "q8_0", "aliases_text": "gemma, chat"})
+    assert r.status_code == 204 and "Moved+chat+from+qwen3.6-35b-a3b" in r.headers["HX-Redirect"].replace("%20", "+")
+    cat = yaml.safe_load((data / "catalogs" / "llm.yaml").read_text())
+    tags = {m["id"]: m["aliases"] for m in cat["models"]}
+    assert tags["gemma4-26b"] == ["gemma", "chat"] and tags["qwen3.6-35b-a3b"] == ["qwen"]
+
     # auto tags: "auto" -> gemma with 3+ GPUs
     r = client.post("/instances/llm/catalog/auto", headers=HX, data={
         "alias": "auto", "default_model": "qwen3.6-35b-a3b", "rules": "2=qwen3-coder-next, 3=gemma4-26b"})
@@ -191,6 +200,26 @@ def test_model_catalogue_editing(stack):
     r = client.post("/instances/llm/catalog/auto", headers=HX, data={"alias": "auto", "default_model": "qwen3.6-35b-a3b",
                                                                     "rules": "two gpus please"})
     assert "rule 'two gpus please'" in r.headers["HX-Trigger"]
+    bad = client.post("/instances/llm/models/save", headers=HX, data={
+        "original_id": "gemma4-26b", "id": "gemma4-26b", "file": "/models/gemma.gguf", "ctx_size": "65536",
+        "parallel": "1", "kv_cache": "q8_0", "aliases_text": "auto"})
+    assert "error-box" in bad.text and "is an auto tag" in bad.text
+    # an auto tag without GPU rules moves like a tag: it points at the model it is given to
+    r = client.post("/instances/llm/catalog/auto", headers=HX, data={
+        "alias": ["auto", "coder"], "default_model": ["qwen3.6-35b-a3b", "qwen3.6-35b-a3b"],
+        "rules": ["2=qwen3-coder-next, 3=gemma4-26b", ""]})
+    assert r.status_code == 204
+    assert "Also answers to the auto tag <span class=\"mono\">coder</span>" in \
+        client.get("/instances/llm/models/edit?model=qwen3.6-35b-a3b").text
+    page_text = client.get("/instances/llm/models").text
+    assert 'href="#auto-tags"' in page_text and 'id="auto-tags"' in page_text
+    r = client.post("/instances/llm/models/save", headers=HX, data={
+        "original_id": "gemma4-26b", "id": "gemma4-26b", "file": "/models/gemma.gguf", "ctx_size": "65536",
+        "parallel": "1", "kv_cache": "q8_0", "aliases_text": "gemma, chat, coder"})
+    assert r.status_code == 204
+    cat = yaml.safe_load((data / "catalogs" / "llm.yaml").read_text())
+    assert cat["auto_aliases"][1] == {"alias": "coder", "default_model": "gemma4-26b", "rules": []}
+    assert cat["models"][2]["aliases"] == ["gemma", "chat"]
 
     # a model used by an auto tag cannot be removed
     r = client.post("/instances/llm/models/gemma4-26b/delete", headers=HX)
@@ -203,6 +232,7 @@ def test_model_catalogue_editing(stack):
     assert r.status_code == 204
     cat = yaml.safe_load((data / "catalogs" / "llm.yaml").read_text())
     assert cat["auto_aliases"][0]["rules"][1]["model"] == "gemma4"
+    assert cat["auto_aliases"][1]["default_model"] == "gemma4"
 
     # load / unload while running
     act(client, app, "llm", "start")
