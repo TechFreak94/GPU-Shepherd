@@ -32,7 +32,7 @@
       <div><label for="name">Display name</label><input type="text" id="name" name="name" value="{{ f.name }}"></div>
       <div><label for="aliases_text">Tags (comma separated)</label><input type="text" id="aliases_text" name="aliases_text" value="{{ f.aliases_text }}" placeholder="chat, coder">
         <div class="hint">Extra names for this model, like <span class="mono">chat</span> or <span class="mono">coder</span>. A client or app that asks for a tag gets this model, loaded on the first request. A tag can only belong to one model: giving it here takes it from the model that had it.</div>
-        {% if f.auto_tags %}<div class="hint">Also answers to the auto tag{{ "s" if f.auto_tags|length > 1 }} {% for a in f.auto_tags %}<span class="mono">{{ a }}</span>{{ ", " if not loop.last }}{% endfor %}. To move {{ "them" if f.auto_tags|length > 1 else "it" }}, type it in the Tags box of the other model, or pick another model under Auto tags.</div>{% endif %}</div>
+        {% if f.auto_tags %}<div class="hint">Also answers to the auto tag{{ "s" if f.auto_tags|length > 1 }} {% for a in f.auto_tags %}<span class="mono">{{ a }}</span>{{ ", " if not loop.last }}{% endfor %}. To move {{ "them" if f.auto_tags|length > 1 else "it" }}, type it in the Tags box of the other model, or pick another model under <a href="/instances/{{ inst.id }}/models#auto-tags">Auto tags</a>.</div>{% endif %}</div>
       <div><label for="description">Description</label><input type="text" id="description" name="description" value="{{ f.description }}"></div>
     </div>
   </div>

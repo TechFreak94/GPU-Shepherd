@@ -211,6 +211,8 @@ def test_model_catalogue_editing(stack):
     assert r.status_code == 204
     assert "Also answers to the auto tag <span class=\"mono\">coder</span>" in \
         client.get("/instances/llm/models/edit?model=qwen3.6-35b-a3b").text
+    page_text = client.get("/instances/llm/models").text
+    assert 'href="#auto-tags"' in page_text and 'id="auto-tags"' in page_text
     r = client.post("/instances/llm/models/save", headers=HX, data={
         "original_id": "gemma4-26b", "id": "gemma4-26b", "file": "/models/gemma.gguf", "ctx_size": "65536",
         "parallel": "1", "kv_cache": "q8_0", "aliases_text": "gemma, chat, coder"})

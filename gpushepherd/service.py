@@ -1772,7 +1772,7 @@ class Shepherd:
                 continue
             if auto.rules:
                 raise Problem(f"'{auto.alias}' is an auto tag that picks a model by how many GPUs there are. "
-                              "Change its models under Auto tags on the Models page.", "warn", 422)
+                              "Change its models under Auto tags, near the bottom of the Models page.", "warn", 422)
             model.aliases = [a for a in model.aliases if a != auto.alias]
             if auto.default_model != (original or model.id):
                 moved.append(f"Auto tag {auto.alias} now points at {model.id} (was {auto.default_model}).")
