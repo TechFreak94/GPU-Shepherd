@@ -71,8 +71,23 @@ class ContainerState:
 @dataclass
 class ContainerStats:
     cpu_pct: float | None = None   # share of the whole machine's CPU time, 0-100; None = no sample yet
-    mem_used: int = 0           # bytes, without reclaimable file cache (like `docker stats`)
+    mem_used: int = 0           # bytes the container itself holds (no file cache), counted like the host's "used"
+    mem_cache: int = 0          # bytes of file cache charged to it, e.g. model files read or mapped from disk
     mem_limit: int = 0          # bytes; the host's total memory when the container has no limit
+
+
+def _memory(mem: dict) -> tuple[int, int]:
+    """(used, file cache) bytes from Docker's memory_stats. The host tile counts file cache as
+    free (MemAvailable), so a container's figure leaves out all of it too; `docker stats` only
+    leaves out inactive cache, so a model server that read or mapped its model files would show
+    them as its own RAM. Shared memory stays counted: the kernel can't drop it."""
+    usage = mem.get("usage", 0)
+    d = mem.get("stats") or {}
+    file = d.get("file", d.get("total_cache"))                     # cgroup v2, then v1
+    if file is None:                                               # older daemons: docker stats' way
+        return max(usage - d.get("inactive_file", d.get("total_inactive_file", 0)), 0), 0
+    cache = max(file - d.get("shmem", d.get("total_shmem", 0)), 0)
+    return max(usage - cache, 0), min(cache, usage)
 
 
 class BackendError(RuntimeError):
@@ -346,9 +361,7 @@ class DockerBackend:
             if prev and system > prev[1] and total >= prev[0]:
                 st.cpu_pct = round(100 * (total - prev[0]) / (system - prev[1]), 1)
             self._cpu_prev[name] = (total, system)
-            detail = mem.get("stats") or {}
-            cache = detail.get("inactive_file", detail.get("total_inactive_file", 0))
-            st.mem_used = max(mem.get("usage", 0) - cache, 0)
+            st.mem_used, st.mem_cache = _memory(mem)
             st.mem_limit = mem.get("limit", 0)
             out[name] = st
         return out

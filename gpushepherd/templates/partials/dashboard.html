@@ -165,8 +165,9 @@
         <dt>Using {% call info(i.id ~ "-use", "CPU and RAM use") -%}
           <span class="tl">CPU: share of the whole machine{% if u and u.cpu_pct is none %}, measured from the next refresh{% endif %}.</span>
           <span class="tl">RAM: {% if i.memory_limit %}limit {{ i.memory_limit }}{% else %}no limit{% endif %}. Model layers offloaded from the GPUs count here.</span>
+          <span class="tl">Cached files: model files read from disk that the system keeps in RAM; it frees them when it needs the room, so they count as free on the Memory tile.</span>
         {%- endcall %}</dt>
-        <dd>{% if u %}CPU {{ "measuring…" if u.cpu_pct is none else ("%.1f"|format(u.cpu_pct) ~ "%") }} · RAM {{ u.mem_used|gib }}{% else %}<span class="muted">not available</span>{% endif %}</dd>
+        <dd>{% if u %}CPU {{ "measuring…" if u.cpu_pct is none else ("%.1f"|format(u.cpu_pct) ~ "%") }} · RAM {{ u.mem_used|gib }}{% if u.mem_cache >= 2**28 %} <span class="muted">+ {{ u.mem_cache|gib }} cached files</span>{% endif %}{% else %}<span class="muted">not available</span>{% endif %}</dd>
       </div>
       {% endif %}
 

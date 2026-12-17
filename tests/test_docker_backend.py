@@ -78,6 +78,18 @@ def test_stats_cpu_from_two_samples_and_memory_without_cache():
     assert b.stats(["shepherd-llm"])["shepherd-llm"].cpu_pct == 5.0     # 5,000 of 100,000 jiffies
 
 
+def test_stats_memory_leaves_out_all_file_cache_like_the_host_tile():
+    from gpushepherd.backend import _memory
+    gb = 2**30
+    # cgroup v2: 20 GB charged, 18.5 GB of it file cache (model mapped from disk), 0.5 GB shared memory
+    assert _memory({"usage": 20 * gb, "stats": {"file": 19 * gb, "shmem": gb // 2, "inactive_file": gb}}) \
+        == (int(1.5 * gb), int(18.5 * gb))
+    # cgroup v1
+    assert _memory({"usage": 4 * gb, "stats": {"total_cache": 3 * gb, "total_shmem": 0}}) == (gb, 3 * gb)
+    # no breakdown at all
+    assert _memory({"usage": gb}) == (gb, 0)
+
+
 def test_stats_skip_containers_that_fail():
     b = make_backend()
     b._cpu_prev = {}
