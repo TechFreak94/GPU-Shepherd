@@ -87,6 +87,25 @@ def test_nothing_without_an_apt_driver(tmp_path):
     assert status["held"] is False and status["waiting"] == []
 
 
+def test_firmware_files_are_not_a_driver(tmp_path):
+    """Ubuntu's linux-firmware-nvidia-graphics is installed on machines without any NVIDIA driver."""
+    _, hold, _ = run(tmp_path, packages=["linux-firmware-nvidia-graphics"])
+    assert not hold.exists()
+
+
+def test_kernel_rule_is_added_when_ready_built_modules_come_later(tmp_path):
+    _, hold, _ = run(tmp_path, packages=["nvidia-driver-595", "nvidia-dkms-595"])
+    assert "linux-(image" not in hold.read_text()
+    r, hold, _ = run(tmp_path)
+    assert r.returncode == 0 and "^linux-(image" in hold.read_text() and "leave the kernel alone too" in r.stdout
+    written = hold.read_text()
+    r, hold, _ = run(tmp_path)                              # once
+    assert hold.read_text() == written and "kernel alone" not in r.stdout
+    hold.write_text('Unattended-Upgrade::Package-Blacklist {\n    "nvidia";\n};\n')
+    run(tmp_path)                                           # a file someone wrote themselves stays as it is
+    assert "linux-" not in hold.read_text()
+
+
 def test_allow_is_kept_and_hold_puts_it_back(tmp_path):
     r, hold, status = run(tmp_path, args=("--driver-auto-updates", "allow"))
     assert r.returncode == 0, r.stderr

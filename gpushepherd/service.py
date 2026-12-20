@@ -2444,8 +2444,8 @@ class Shepherd:
         return st
 
     def request_os_updates(self, action: str) -> str:
-        """check (ask the package mirrors), install (everything but the held NVIDIA driver) or
-        install-all (the driver too; GPU apps then need a restart). update.sh's service does it."""
+        """check (ask the package mirrors), install (everything but the held packages) or
+        install-all (those too; GPU apps may then need a restart). update.sh's service does it."""
         if action not in os_updates.ACTIONS:
             raise Problem("unknown action")
         st = os_updates.status(self.store.root)
@@ -2466,14 +2466,14 @@ class Shepherd:
             if self.jobs.busy:
                 raise Problem("Wait for the current change to finish, then install updates.", "warn", 409)
             if st.checked and not (st.packages if action == "install-all" else st.installable):
-                raise Problem("Nothing to install." + (" Only held NVIDIA driver updates are waiting: use Install everything."
+                raise Problem("Nothing to install." + (f" Only held updates are waiting ({st.held_names}): use Install everything."
                                                         if st.held and action == "install" else ""), "info", 409)
         os_updates.request(self.store.root, action)
         log.info("system updates: %s requested", action)
         return {"refresh": "Asking the server…",
                 "check": "Checking for system updates…",
                 "install": "Installing system updates…",
-                "install-all": "Installing every system update, the NVIDIA driver too…"}[action]
+                "install-all": "Installing every system update, the held ones too…"}[action]
 
     # ------------------------------------------------------------------ Tailscale (on the host, through update.sh)
     def tailscale_status(self, refresh: bool = False) -> tailscale.TailscaleStatus:

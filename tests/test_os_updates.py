@@ -98,6 +98,25 @@ def test_requests_go_through_the_update_service(ui):
     assert data["held"] == ["libnvidia-compute-595"] and data["installable"] == 0
 
 
+def test_card_names_what_is_held_and_counts_its_own_security_fixes(ui):
+    client, root = ui
+    client.post("/login", data={"user": "admin", "password": "correct-horse"})
+    service_on(root)
+    held = [p | {"security": True, "held": True} for p in (
+        {"name": "docker.io", "version": "2", "from": "1", "kind": "docker"},
+        {"name": "linux-generic", "version": "2", "from": "1", "kind": "kernel"})]
+    host_says(root, packages=[*PACKAGES, *held], count=5)
+    assert os_updates.status(root).held_names == "NVIDIA driver, kernel and Docker"
+    html = " ".join(client.get("/ui/os-updates/card", headers={"HX-Request": "true"}).text.split())
+    assert "2 ready to install, 1 of them security fixes" in html
+    assert "3 held back (NVIDIA driver, kernel and Docker)" in html
+    host_says(root, packages=held[:1], count=1)                        # only Docker: no restart needed
+    st = os_updates.status(root)
+    assert st.held_names == "Docker" and not st.held_need_restart and not st.restarts_docker
+    html = client.get("/ui/os-updates/card", headers={"HX-Request": "true"}).text
+    assert "until the server restarts" not in html and "Docker restarts" in html
+
+
 def test_settings_card_and_dashboard(ui):
     client, root = ui
     r = client.post("/login", data={"user": "admin", "password": "correct-horse"}, follow_redirects=False)
@@ -221,3 +240,35 @@ def test_update_sh_holds_kernels_while_the_community_driver_is_installed(tmp_pat
     assert r.returncode == 0, r.stdout + r.stderr
     st = os_updates.status(data)
     assert {p.name: (p.kind, p.held) for p in st.packages} == {"curl": ("", False), "linux-generic": ("kernel", True)}
+
+
+@pytest.mark.skipif(not shutil.which("git") or not shutil.which("flock"), reason="needs git and flock")
+def test_update_sh_keeps_what_the_servers_own_blacklist_names(tmp_path):
+    """Kernel and Docker packages that unattended-upgrades leaves alone wait for Install everything too."""
+    machine, bin_dir, data, clone = (tmp_path / n for n in ("machine", "bin", "data", "clone"))
+    for d in (machine / "etc/apt/apt.conf.d", machine / "proc", bin_dir, data, clone):
+        d.mkdir(parents=True)
+    (machine / "proc/version").write_text("Linux version 6.8")
+    names = ["curl", "docker.io", "containerd", "runc", "linux-generic", "postgresql", "python3-docker"]
+    lines = [f"{n}/noble-updates 2.0 amd64 [upgradable from: 1.0]" for n in names]
+    rules = ["linux-", "docker.io", "containerd", "postgres", "(broken"]
+    tools = {"docker": "exit 0", "dpkg-query": "exit 0",               # no NVIDIA driver: no hold of our own
+             "apt": f'printf "%s\\n" {" ".join(repr(x) for x in lines)}',
+             "apt-config": "cat <<'END'\nUnattended-Upgrade::Package-Blacklist \"\";\n" + "".join(
+                 f'Unattended-Upgrade::Package-Blacklist:: "{r}";\n' for r in rules) + "END",
+             "apt-get": f'for a in "$@"; do case "$a" in Dir::Etc::Preferences=*) cat "${{a#*=}}" >> {tmp_path}/prefs ;; esac; done'}
+    for name, body in tools.items():
+        (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    shutil.copy(ROOT / "update.sh", clone / "update.sh")
+    subprocess.run(["git", "init", "-q"], cwd=clone, check=True)
+    (clone / "compose.yaml").write_text(f"    environment:\n      SHEPHERD_DATA_DIR: {data}\n")
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "UPDATE_TEST_ROOT": str(machine)}
+    os_updates.request(data, "install")
+    r = subprocess.run(["bash", str(clone / "update.sh"), "--from-dashboard"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    st = os_updates.status(data)
+    assert [p.name for p in st.held] == ["docker.io", "containerd", "linux-generic"]     # only kinds the card explains
+    assert st.held_names == "kernel and Docker" and not st.driver_hold
+    prefs = (tmp_path / "prefs").read_text()
+    assert [x[9:] for x in prefs.splitlines() if x.startswith("Package: ")] == ["docker.io", "containerd", "linux-generic"]
