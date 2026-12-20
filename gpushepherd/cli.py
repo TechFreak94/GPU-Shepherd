@@ -746,8 +746,8 @@ def cmd_system_updates(args, c: Client) -> int:
     a = args.action or "status"
     if a != "status":
         if a.startswith("install"):
-            question = ("Install the server's system updates (not the held NVIDIA driver)?" if a == "install" else
-                        "Install every system update, the NVIDIA driver too? No GPU app can start again until the server restarts.")
+            question = ("Install the server's system updates (not the held ones)?" if a == "install" else
+                        "Install every system update, the held ones too? After a driver or kernel update, GPU apps may not start again until the server restarts.")
             if not (args.yes or ask(question)):
                 print("Nothing changed. Add -y to go ahead without asking.")
                 return 1
@@ -770,7 +770,7 @@ def cmd_system_updates(args, c: Client) -> int:
             return
         print(f"System updates: {r['waiting']} waiting, {r['installable']} ready to install"
               + (f", {r['security']} security" if r["security"] else "")
-              + (f"; held (NVIDIA driver): {', '.join(r['held'])}" if r["held"] else ""))
+              + (f"; held: {', '.join(r['held'])}" if r["held"] else ""))
         if r["message"]:
             print(r["message"])
         if r["restart_needed"]:

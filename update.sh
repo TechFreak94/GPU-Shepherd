@@ -175,24 +175,30 @@ json_str() {   # a JSON string literal
 # Where the driver comes as Ubuntu's ready-built modules (linux-modules-nvidia-*), new kernels wait
 # too: a new kernel brings the newer driver's module, so after a reboot it wouldn't match the held
 # libraries. The file is only written when it is missing, so --driver-auto-updates allow (which
-# leaves it without rules) is kept; delete the file and the next run puts the hold back.
+# leaves it without rules) is kept; delete the file and the next run puts the hold back. The one
+# change made to it later: the kernel rule is added once ready-built modules are installed.
 DRIVER_HOLD=$T/etc/apt/apt.conf.d/51gpu-shepherd-nvidia
 DRIVER_AUTO=""          # --driver-auto-updates hold|allow
 NVDRIVER_HOLD=$T/etc/apt/apt.conf.d/52gpu-shepherd-nvdriver   # nvdriver.sh's: no new kernel while it is installed
 NVIDIA_PKG='^(?!(lib)?nvidia-container).*(nvidia|libcuda|libnvcuvid|libnvoptix)'
-nvidia_debs() {   # the installed NVIDIA driver packages (not the Container Toolkit), one per line
+nvidia_debs() {   # the installed NVIDIA driver packages (not the Container Toolkit or linux-firmware's files), one per line
     have dpkg-query || return 0
     dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 2>/dev/null |
-        awk '$1 == "ii" && $2 ~ /nvidia|libcuda|libnvcuvid|libnvoptix/ && $2 !~ /^(lib)?nvidia-container/ { print $2 }'
+        awk '$1 == "ii" && $2 ~ /nvidia|libcuda|libnvcuvid|libnvoptix/ && $2 !~ /^((lib)?nvidia-container|linux-firmware)/ { print $2 }'
 }
 driver_hold_active() { [ -f "$DRIVER_HOLD" ] && grep -q '^Unattended-Upgrade::Package-Blacklist' "$DRIVER_HOLD"; }
 hold_driver_updates() {   # hold_driver_updates [hold|allow]: write the unattended-upgrades rules
-    local mode=${1:-hold} debs
+    local mode=${1:-hold} debs add_kernels=0
     { [ "$(id -u)" -eq 0 ] || [ -n "$T" ]; } && [ -d "$T/etc/apt/apt.conf.d" ] || return 0
     if [ -z "${1:-}" ]; then          # the automatic run: only once, and only with an NVIDIA driver from apt
-        [ ! -e "$DRIVER_HOLD" ] || return 0
+        if [ -e "$DRIVER_HOLD" ]; then   # ours, with rules, from before the ready-built modules were installed?
+            driver_hold_active && grep -q '^// Written by GPU Shepherd' "$DRIVER_HOLD" &&
+                ! grep -q '"\^linux-' "$DRIVER_HOLD" || return 0
+            add_kernels=1
+        fi
         debs=$(nvidia_debs)
         [ -n "$debs" ] || return 0
+        [ "$add_kernels" -eq 0 ] || grep -q '^linux-modules-nvidia-' <<<"$debs" || return 0
     else
         debs=$(nvidia_debs)
     fi
@@ -216,6 +222,10 @@ hold_driver_updates() {   # hold_driver_updates [hold|allow]: write the unattend
             echo "};"
         fi
     } >"$DRIVER_HOLD.tmp" && mv -f "$DRIVER_HOLD.tmp" "$DRIVER_HOLD" || { rm -f "$DRIVER_HOLD.tmp"; return 0; }
+    if [ "$add_kernels" -eq 1 ]; then
+        info "Automatic updates now leave the kernel alone too: it has to match the NVIDIA driver's ready-built modules."
+        return 0
+    fi
     [ -n "${1:-}" ] || info "Automatic updates now leave the NVIDIA driver alone, so they can't stop GPU apps until a
     restart. Install driver updates when a restart suits you (sudo apt upgrade, then restart); the dashboard
     says when some are waiting. To let them update it anyway: sudo $HERE/update.sh --driver-auto-updates allow"
@@ -263,8 +273,10 @@ update_lock() {
 # run's state and the waiting packages) and log.txt (the last check or install). apt only for now
 # (Debian, Ubuntu and their relatives); elsewhere the card names the command to use. "install"
 # keeps the NVIDIA driver hold above: driver updates (and kernels, with ready-built driver modules)
-# wait until "install-all", which then needs a restart. Every run of this script refreshes the list
-# from apt's cache, so the daily check keeps it current; "check" asks the mirrors first.
+# wait until "install-all", which then needs a restart. Driver, kernel and Docker packages that the
+# server's own unattended-upgrades blacklist names wait in the same way. Every run of this script
+# refreshes the list from apt's cache, so the daily check keeps it current; "check" asks the
+# mirrors first.
 OS_DIR=""               # set once DATA_DIR is known
 os_manager() {
     if have apt-get && have dpkg-query; then echo apt
@@ -286,9 +298,12 @@ os_upgradable() {   # "name suites new-version installed-version" per waiting up
     apt list --upgradable 2>/dev/null |
         sed -n 's|^\([^/ ]*\)/\([^ ]*\) \([^ ]*\) [^ ]* \[upgradable from: \([^]]*\)\]$|\1 \2 \3 \4|p' || true
 }
-OS_HOLD_ON=0; OS_HOLD_KERNEL=0
-os_hold_rules() {   # which updates the driver holds keep back (sets OS_HOLD_ON and OS_HOLD_KERNEL)
+OS_HOLD_ON=0; OS_HOLD_KERNEL=0; OS_BLACKLIST=""
+os_hold_rules() {   # which updates are kept back (sets OS_HOLD_ON, OS_HOLD_KERNEL and OS_BLACKLIST)
     OS_HOLD_ON=0; OS_HOLD_KERNEL=0
+    # what unattended-upgrades never updates on this server, from all of apt's config files
+    OS_BLACKLIST=$(apt-config dump 2>/dev/null |
+        sed -n 's/^Unattended-Upgrade::Package-Blacklist:: "\(.*\)";$/\1/p' || true)
     if driver_hold_active; then
         OS_HOLD_ON=1
         if grep -q '"\^linux-' "$DRIVER_HOLD" 2>/dev/null; then OS_HOLD_KERNEL=1; fi
@@ -296,14 +311,24 @@ os_hold_rules() {   # which updates the driver holds keep back (sets OS_HOLD_ON 
     # The community driver (nvdriver.sh) is built for the running kernel: kernels wait while it is installed.
     if grep -qs '"\^linux-' "$NVDRIVER_HOLD"; then OS_HOLD_ON=1; OS_HOLD_KERNEL=1; fi
 }
-os_held() {   # os_held KIND: true if the driver hold keeps this kind of update back
-    [ "$OS_HOLD_ON" -eq 1 ] && { [ "$1" = driver ] || { [ "$1" = kernel ] && [ "$OS_HOLD_KERNEL" -eq 1 ]; }; }
+os_held() {   # os_held KIND PACKAGE: true if the driver hold or the server's own blacklist keeps it back
+    local pattern
+    [ -n "$1" ] || return 1
+    if [ "$OS_HOLD_ON" -eq 1 ]; then
+        [ "$1" != driver ] || return 0
+        [ "$1" != kernel ] || [ "$OS_HOLD_KERNEL" -eq 0 ] || return 0
+    fi
+    while IFS= read -r pattern; do       # regular expressions matched from the start of the name, as unattended-upgrades does
+        [ -n "$pattern" ] || continue
+        if grep -qP -- "^(?:$pattern)" <<<"$2" 2>/dev/null; then return 0; fi
+    done <<<"$OS_BLACKLIST"
+    return 1
 }
 os_pins() {   # apt preferences that keep each held package at its installed version (for "install")
     local name suite new old
     os_hold_rules
     while read -r name suite new old; do
-        [ -n "$name" ] && os_held "$(os_kind "$name")" || continue
+        [ -n "$name" ] && os_held "$(os_kind "$name")" "$name" || continue
         printf 'Package: %s\nPin: version %s\nPin-Priority: 1001\n\n' "$name" "$old"
     done < <(os_upgradable)
 }
@@ -326,7 +351,7 @@ write_os_status() {   # write_os_status idle|busy|done|failed|keep "message" (ke
             [ -n "$name" ] || continue
             count=$((count + 1)); [ "$count" -le 500 ] || continue
             kind=$(os_kind "$name"); held=false; security=false
-            if os_held "$kind"; then held=true; fi
+            if os_held "$kind" "$name"; then held=true; fi
             case "$suite" in *-security*) security=true ;; esac
             [ "$first" -eq 1 ] || pkgs+=","
             first=0
@@ -381,12 +406,12 @@ os_request() {   # os_request refresh|check|install|install-all, asked from the 
     if [ "$action" = install ]; then
         pins=$(os_pins)
         if [ -n "$pins" ]; then
-            # Held NVIDIA updates stay at their installed versions for this run only (an apt
+            # Held updates stay at their installed versions for this run only (an apt
             # preferences file used by this command alone, so nothing is left behind if it stops).
             prefs=$(mktemp)
             { cat "$T/etc/apt/preferences" 2>/dev/null || true; echo; printf '%s\n' "$pins"; } >"$prefs"
             opts+=(-o "Dir::Etc::Preferences=$prefs")
-            echo "Keeping the NVIDIA driver$([ "$OS_HOLD_KERNEL" -eq 1 ] && echo " and kernel") at the installed version (Install everything includes them)."
+            echo "Keeping at the installed version (Install everything includes them): $(sed -n 's/^Package: //p' <<<"$pins" | paste -sd ' ')"
         fi
     fi
     before=$(os_upgradable | wc -l)

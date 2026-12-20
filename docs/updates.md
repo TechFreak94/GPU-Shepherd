@@ -47,7 +47,8 @@ match and every GPU app fails to start until the server restarts. So:
 - **Automatic updates leave the driver alone.** On Debian and Ubuntu, `update.sh` tells
   unattended-upgrades to skip the NVIDIA driver (and, where Ubuntu's ready-built driver modules are used,
   kernels, which bring a new module with them). It writes `/etc/apt/apt.conf.d/51gpu-shepherd-nvidia`
-  once (every update.sh run checks), and only on a machine whose NVIDIA driver came from apt. Undo it with
+  once (every update.sh run checks, and adds the kernel rule if those modules are installed later), and only
+  on a machine whose NVIDIA driver came from apt. Undo it with
   `sudo ./update.sh --driver-auto-updates allow`, or hold again with `--driver-auto-updates hold`. Other
   automatic security updates carry on.
 - **The dashboard says when a restart is needed**, when the installed libraries are newer than the loaded
@@ -56,7 +57,8 @@ match and every GPU app fails to start until the server restarts. So:
   that fails to start because of the mismatch says so.
 - **System updates** (Settings > Updates) lists the operating system's waiting updates (security fixes,
   Docker, the NVIDIA driver...), refreshes the list from the mirrors, and installs them with one button while
-  showing the progress and log. *Install updates* keeps the held driver and kernel updates where they are;
+  showing the progress and log. *Install updates* keeps the held driver and kernel updates where they are, and
+  any driver, kernel or Docker package that the server's own unattended-upgrades settings (`Package-Blacklist`) leave out;
   *Install everything* includes them, and the dashboard then offers **Restart** because the server needs one. The
   host's own service does the work (the container never gets root), so it needs
   [dashboard updates](cli.md#updating-from-the-dashboard). Only apt is supported for now; on other

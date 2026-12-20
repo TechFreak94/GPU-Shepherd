@@ -14,9 +14,10 @@ to <data dir>/os-updates/:
               (/var/run/reboot-required)
   log.txt     the output of the last check or install
 
-Only apt (Debian, Ubuntu and their relatives) is supported for now. "install" leaves updates the
-NVIDIA driver hold keeps back where they are; "install-all" installs those too, and the machine
-then needs a restart before GPU apps start again.
+Only apt (Debian, Ubuntu and their relatives) is supported for now. "install" leaves held updates
+where they are: what the NVIDIA driver hold keeps back, and driver, kernel and Docker packages on
+the server's own unattended-upgrades blacklist. "install-all" installs those too; after a driver or
+kernel update the machine needs a restart before GPU apps start again.
 """
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ class Package:
     old: str = ""                   # the installed version
     security: bool = False
     kind: str = ""                  # driver / kernel / docker / ""
-    held: bool = False              # kept back by the NVIDIA driver hold
+    held: bool = False              # kept back by the NVIDIA driver hold or the server's own blacklist
 
 
 @dataclass
@@ -76,12 +77,23 @@ class OsUpdates:
 
     @property
     def installable(self) -> list[Package]:
-        """What Install updates installs: everything but what the driver hold keeps back."""
+        """What Install updates installs: everything but the held packages."""
         return [p for p in self.packages if not p.held]
 
     @property
     def held(self) -> list[Package]:
         return [p for p in self.packages if p.held]
+
+    @property
+    def held_names(self) -> str:
+        """What is held, in words: "NVIDIA driver, kernel and Docker"."""
+        kinds = {p.kind for p in self.held}
+        names = [name for kind, name in (("driver", "NVIDIA driver"), ("kernel", "kernel"), ("docker", "Docker")) if kind in kinds]
+        return " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) if names else ""
+
+    @property
+    def held_need_restart(self) -> bool:
+        return any(p.kind in ("driver", "kernel") for p in self.held)
 
     @property
     def security(self) -> int:
