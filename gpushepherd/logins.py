@@ -96,6 +96,8 @@ def readable(m: Method, inst: Instance, settings_file: str | None, api_key: str 
     if m.app in ENV_LOGINS:
         user_var, password_var = tpl.get(m.app).login
         user = inst.env.get(user_var, "") if user_var else SINGLE_USER
+        if m.app == "opencode" and inst.command[:1] == ["web"]:      # installed as 1.x, which has a user name
+            user = inst.env.get("OPENCODE_SERVER_USERNAME") or "opencode"
         if not user or not inst.env.get(password_var):
             return []
         return [Account(user, "dashboard" if m.app == "hermes" else "login", inst.env[password_var])]

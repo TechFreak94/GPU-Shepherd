@@ -346,11 +346,13 @@ def test_opencode():
     m, t = server_machine(), tpl.get("opencode")
     m.servers["llm"]["models"] = {"chat": 32768, "coder": 65536}
     f = tpl.defaults(t, m, "/m", "/a")
-    assert f["login_user"] == "admin" and [s.key for s in tpl.slots(t)] == ["coder"]
+    assert f["login_user"] == "" and [s.key for s in tpl.slots(t)] == ["coder"]
     inst, _ = tpl.build(t, f, m)
     env = inst.env
-    assert inst.command == ["web", "--hostname", "0.0.0.0", "--port", "4096"] and inst.gpu.mode == "none"
-    assert env["OPENCODE_SERVER_USERNAME"] == "admin" and env["OPENCODE_SERVER_PASSWORD"] == f["password"]
+    # 2.x: `serve`, and only a password, which is all OpenCode Desktop asks for
+    assert inst.command == ["serve", "--hostname", "0.0.0.0", "--port", "4096"] and inst.gpu.mode == "none"
+    assert not inst.image.endswith(":latest")         # :latest is still OpenCode 1.x
+    assert "OPENCODE_SERVER_USERNAME" not in env and env["OPENCODE_SERVER_PASSWORD"] == f["password"]
     assert env["LLM_BASE_URL"] == "http://llm:8080/v1" and env["LLM_API_KEY"] == "sk-abc"
     assert tpl.connected_server(inst, m) == "llm" and tpl.app_env(t, "llm", m)["LLM_API_KEY"] == "sk-abc"
     assert {v.container: v.host for v in inst.volumes}["/workspace"] == "/a/opencode/workspace"
@@ -363,6 +365,18 @@ def test_opencode():
     del m.servers["llm"]["models"]                    # a server without a coding model: its chat model
     assert json.loads(tpl.seed_files(t, f, m)["config/opencode.json"])["model"] == "local/chat"
     assert tpl.seed_files(t, f | {"server": ""}, m) == {}
+
+
+def test_opencode_logins_show_the_user_name_only_for_1x():
+    from gpushepherd import logins
+    m, t = server_machine(), tpl.get("opencode")
+    inst, _ = tpl.build(t, tpl.defaults(t, m, "/m", "/a"), m)
+    password = inst.env["OPENCODE_SERVER_PASSWORD"]
+    shown = logins.readable(logins.method(inst), inst, None)
+    assert [(a.user, a.password) for a in shown] == [(logins.SINGLE_USER, password)]
+    inst.command = ["web", "--port", "4096"]          # installed before 2.x: it still checks a user name
+    inst.env = inst.env | {"OPENCODE_SERVER_USERNAME": "admin"}
+    assert [a.user for a in logins.readable(logins.method(inst), inst, None)] == ["admin"]
 
 
 def test_opencode_bundled_server_gets_the_coding_model():

@@ -287,14 +287,19 @@ TEMPLATES: tuple[Template, ...] = (
         points=("No GPU needed", "Connects to a model server for you, API key included, preferring its coding model",
                 "Its own login; projects live in the app data folder's workspace/"),
         default_id="opencode", default_name="OpenCode", description="AI coding agent",
-        image="ghcr.io/anomalyco/opencode:latest", command=("web", "--hostname", "0.0.0.0", "--port", "4096"),
+        # pinned: the image's :latest tag still points at OpenCode 1.x, whose server today's OpenCode
+        # Desktop can't use; 2.x serves its API and web page with `serve` and has no `web` command
+        image="ghcr.io/anomalyco/opencode:2.6.7", command=("serve", "--hostname", "0.0.0.0", "--port", "4096"),
         container_port=4096, host_port=4096, gpu="none", bundled_slot="coder",
-        login=("OPENCODE_SERVER_USERNAME", "OPENCODE_SERVER_PASSWORD"),
+        # 2.x checks only a password (OpenCode Desktop and `opencode --server` ask for no user name)
+        login=("", "OPENCODE_SERVER_PASSWORD"),
         appdata=(("config", "/root/.config/opencode"), ("data", "/root/.local/share/opencode"),
                  ("workspace", "/workspace")),
         connects="opencode",
-        after_install="Open it and log in with the user name and password you chose, then open the folder "
+        after_install="Open it and log in with the password you chose, then open the folder "
                       "/workspace (the app data folder's workspace/ on this machine) or a project inside it. "
+                      "To use it from OpenCode Desktop on another computer, add it there as a server with "
+                      "its address (http://this-machine:4096) and the same password. "
                       "The model server is already set up as the provider Local models; its settings are in "
                       "config/opencode.json in the app data folder. Its agent can run commands inside its "
                       "container, so keep its port off the internet.",
