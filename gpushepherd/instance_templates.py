@@ -296,7 +296,7 @@ TEMPLATES: tuple[Template, ...] = (
         appdata=(("config", "/root/.config/opencode"), ("data", "/root/.local/share/opencode"),
                  ("workspace", "/workspace")),
         connects="opencode",
-        after_install="Open it and log in with the password you chose, then open the folder "
+        after_install="Open it, choose Use password and enter the password you chose, then open the folder "
                       "/workspace (the app data folder's workspace/ on this machine) or a project inside it. "
                       "To use it from OpenCode Desktop on another computer, add it there as a server with "
                       "its address (http://this-machine:4096) and the same password. "
