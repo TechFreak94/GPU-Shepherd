@@ -310,7 +310,8 @@ class Engine:
             if mixed is not None:
                 mixed.moe_layers = self.moe_layers(inst, catalog)
             text = llamaswap.render(catalog, len(gpus), threads, self.placement(inst, catalog, gpus), names,
-                                    visible_env(inst) if amd else "CUDA_VISIBLE_DEVICES", mixed)
+                                    visible_env(inst) if amd else "CUDA_VISIBLE_DEVICES", mixed,
+                                    self.efforts(inst, catalog))
             out = self.store.generated_dir(inst.id) / "llama-swap.yaml"
             out.write_text(text, encoding="utf-8")
             host_file = str(self.host_data_dir / "generated" / inst.id / "llama-swap.yaml")
@@ -346,6 +347,12 @@ class Engine:
             if n:
                 out[m.id] = n
         return out
+
+    def efforts(self, inst: Instance, cat: Catalog) -> dict[str, tuple[str, ...]]:
+        """Model id -> the thinking levels its chat template lists, for the files that can be read."""
+        paths = {m.id: budget.host_path(inst, m.file) for m in cat.models if m.role == "chat"}
+        found = {mid: gguf.efforts(str(p)) for mid, p in paths.items() if p}
+        return {mid: levels for mid, levels in found.items() if levels}
 
     def _ensure_llama_server(self, inst: Instance, catalog: Catalog, log) -> Catalog:
         if catalog.llama_server:

@@ -880,7 +880,8 @@ def create_app(data_dir: str | None = None, backend: Backend | None = None, demo
                 "resolved": llamaswap.resolved_aliases(cat, preview_gpus), "preview_gpus": preview_gpus,
                 "preview": llamaswap.render(cat, preview_gpus, threads,
                                             engine.placement(inst, cat, st.gpus if running else
-                                                             [g.index for g in machine_gpus])),
+                                                             [g.index for g in machine_gpus]),
+                                            efforts=engine.efforts(inst, cat)),
                 "placement": svc.placement(iid, cat, states), "resources": svc.model_resources(iid), "tuning": svc.tuning(iid),
                 "pending": bool(running and not engine.config_matches(inst, st.config_hash)),
                 "suggestions": svc.suggestions(iid), "download_dir": svc.models_dir(inst), **hf_ctx()}

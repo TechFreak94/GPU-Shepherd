@@ -36,9 +36,28 @@ def test_chat_models_list_their_limits_for_agent_apps():
     cat = catalog()
     cat.models.append(CatalogModel(id="embed", file="/models/e.gguf", role="embed"))
     models = yaml.safe_load(render(cat, 1, 8))["models"]
-    assert models["qwen"]["metadata"] == {"max_input_tokens": 117965, "max_output_tokens": 16384}
+    # qwen has two slots, and each request gets half of its context
+    assert models["qwen"]["metadata"] == {"max_input_tokens": 58983, "max_output_tokens": 16384}
+    assert models["qwen"]["capabilities"] == {"context": 65536}
     assert models["muse"]["metadata"] == {"max_input_tokens": 29492, "max_output_tokens": 8192}
-    assert "metadata" not in models["embed"]
+    assert "metadata" not in models["embed"] and "capabilities" not in models["embed"]
+
+
+def test_chat_models_list_their_thinking_levels_before_they_are_loaded():
+    """llama-swap only learns them from llama-server once a model has run: OpenCode, reading the list
+    before that, refused sessions that use one ("Variant unavailable")."""
+    levels = {"qwen": ("low", "high", "xhigh")}
+    def caps(**change):
+        cat = catalog()
+        cat.models[0] = cat.models[0].model_copy(update=change)
+        return yaml.safe_load(render(cat, 1, 8, efforts=levels))["models"]
+    both = caps()
+    assert both["qwen"]["capabilities"] == {"context": 65536, "reasoning": True,
+                                            "reasoning_efforts": ["low", "high", "xhigh"]}
+    assert both["muse"]["capabilities"] == {"context": 32768}      # nothing known: llama-swap finds out
+    for change in ({"thinking": "off"}, {"extra_args": "--chat-template-file /models/t.jinja"},
+                   {"extra_args": "--reasoning-budget 0"}):
+        assert caps(**change)["qwen"]["capabilities"] == {"context": 65536}
 
 
 def test_auto_alias_follows_gpu_count():

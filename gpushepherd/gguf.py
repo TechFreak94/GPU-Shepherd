@@ -1,4 +1,5 @@
-"""What a GGUF model file's header says about the memory it needs on top of its weights.
+"""What a GGUF model file's header says about the memory it needs on top of its weights, and the
+thinking levels its chat template takes.
 
 Only the metadata at the start of the file is read (no tensors). The context's KV cache is what
 matters: it grows with the context size and can be as big as a small model's weights.
@@ -6,6 +7,7 @@ matters: it grows with the context size and can be as big as a small model's wei
 from __future__ import annotations
 
 import os
+import re
 import struct
 import threading
 from dataclasses import dataclass
@@ -23,11 +25,16 @@ class Shape:
     kv_layers: float          # layers that keep a KV cache (hybrid models: only the attention ones)
     kv_width: int             # K + V values per token and layer, over all KV heads
     moe_layers: int = 0       # a mixture-of-experts model's layers (the ones that can hold experts); 0 = not MoE
+    efforts: tuple[str, ...] = ()   # thinking levels (reasoning_effort) its chat template lists, lowest first
 
     def kv_bytes(self, ctx: int, cache_type: str = "f16") -> int:
         return int(ctx * self.kv_layers * self.kv_width * KV_BYTES.get(cache_type, 2.0))
 
 
+TEMPLATE = "tokenizer.chat_template"
+LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+# the template's own check of the level, e.g. `reasoning_effort not in ('high', 'low', 'off')`
+_EFFORT_LIST = re.compile(r"\breasoning_effort\s+(?:not\s+)?in\s*[(\[]([^()\[\]]*)[)\]]")
 MAX_KEPT = 1 << 16          # longest array kept (per-layer values); more means a damaged header
 _cache: dict[tuple[str, int, int], Shape | None] = {}
 _lock = threading.Lock()
@@ -60,6 +67,12 @@ def moe_layers(path: str) -> int:
     return s.moe_layers if s else 0
 
 
+def efforts(path: str) -> tuple[str, ...]:
+    """The thinking levels a model's chat template lists; empty if it lists none or can't be read."""
+    s = shape(path)
+    return s.efforts if s else ()
+
+
 def kv_bytes(path: str, ctx: int, cache_type: str = "f16") -> int:
     """KV cache for `ctx` tokens; a guess for an average model when the header can't be read."""
     s = shape(path)
@@ -68,7 +81,7 @@ def kv_bytes(path: str, ctx: int, cache_type: str = "f16") -> int:
     return s.kv_bytes(ctx, cache_type)
 
 
-def metadata(fh, wanted: tuple[str, ...] = ("general.architecture",), keep_suffixes: tuple[str, ...] = (
+def metadata(fh, wanted: tuple[str, ...] = ("general.architecture", TEMPLATE), keep_suffixes: tuple[str, ...] = (
         ".block_count", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length",
         ".attention.value_length", ".embedding_length", ".full_attention_interval", ".expert_count")) -> dict:
     """The header's keys that describe the model's layers (big arrays like the vocabulary are skipped)."""
@@ -118,6 +131,13 @@ def _value(fh, vtype: int, keep: bool):
     raise ValueError(f"unknown GGUF value type {vtype}")
 
 
+def _efforts(template) -> tuple[str, ...]:
+    """The levels a chat template accepts, when it says so in one list. Turning thinking off isn't a
+    level, and a template with several different lists is left for llama-server to work out."""
+    found = {frozenset(re.findall(r"['\"]([^'\"]+)['\"]", x)) for x in _EFFORT_LIST.findall(template or "")}
+    return tuple(x for x in LEVELS if x in next(iter(found))) if len(found) == 1 else ()
+
+
 def _shape(meta: dict) -> Shape | None:
     arch = meta.get("general.architecture")
     layers = meta.get(f"{arch}.block_count")
@@ -142,4 +162,5 @@ def _shape(meta: dict) -> Shape | None:
         return None
     experts = meta.get(f"{arch}.expert_count") or 0
     return Shape(kv_layers=kv_layers, kv_width=int(kv_heads) * int(k_len + v_len),
-                 moe_layers=int(layers) if isinstance(experts, int) and experts > 1 else 0)
+                 moe_layers=int(layers) if isinstance(experts, int) and experts > 1 else 0,
+                 efforts=_efforts(meta.get(TEMPLATE)))

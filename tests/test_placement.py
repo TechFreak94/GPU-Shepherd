@@ -41,6 +41,20 @@ def write_gguf(path, size_gb=0.0, **meta):
 
 
 
+def test_reads_thinking_levels_from_the_chat_template(tmp_path):
+    def levels(name, template):
+        p = write_gguf(tmp_path / name, **{"general.architecture": "llama", "llama.block_count": 32,
+                       "llama.attention.head_count": 32, "llama.attention.head_count_kv": 8,
+                       "llama.embedding_length": 4096, "tokenizer.chat_template": template})
+        return gguf.efforts(str(p))
+    check = "{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}"
+    assert levels("a.gguf", check) == ("low", "high", "xhigh")          # lowest first, off is no level
+    assert levels("b.gguf", check + '{% if reasoning_effort in ["low", "high"] %}') == ()   # which one?
+    assert levels("c.gguf", "{{ reasoning_effort | default('medium') }}") == ()             # any text goes
+    assert levels("d.gguf", "{{ messages }}") == ()
+    assert gguf.efforts(str(tmp_path / "missing.gguf")) == ()
+
+
 def test_reads_kv_shape(tmp_path):
     p = write_gguf(tmp_path / "m.gguf", **{"general.architecture": "llama", "llama.block_count": 32,
                                            "llama.attention.head_count": 32, "llama.attention.head_count_kv": 8,

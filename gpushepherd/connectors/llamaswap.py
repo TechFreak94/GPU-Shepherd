@@ -28,7 +28,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from ..config import Catalog, Instance
+from ..config import Catalog, CatalogModel, Instance
 from . import instance_url
 
 CONTAINER_PORT = 8080
@@ -105,6 +105,17 @@ def agent_context(ctx: int) -> int:
     return ctx - ctx // 10
 
 
+def capabilities(m: CatalogModel, ctx: int, efforts: tuple[str, ...]) -> dict:
+    """What llama-swap lists a chat model with before it is loaded. llama-swap finds the rest out from
+    llama-server, but only once the model has run: an agent app that reads the list before that would
+    miss its thinking levels and context, and refuse a session that uses them."""
+    out: dict = {"context": ctx}
+    own = f"{m.sampling} {m.extra_args}"       # the user's own template or thinking flags decide then
+    if efforts and m.thinking != "off" and "--chat-template" not in own and "--reasoning" not in own:
+        out |= {"reasoning": True, "reasoning_efforts": list(efforts)}
+    return out
+
+
 def agent_limits(ctx: int) -> dict[str, int]:
     """A chat model's limits for agent apps, as llama-swap lists them under meta.llamaswap in
     /v1/models: OpenCode's model discovery plugin (opencode-models-discovery) reads them, so a
@@ -139,13 +150,14 @@ def expert_ranges(layers: int, skip: int, others_mib: list[int]) -> list[str]:
 
 def render(catalog: Catalog, gpu_count: int, threads: int, devices: dict[str, list[int]] | None = None,
            names: list[str] | None = None, visible_env: str = "CUDA_VISIBLE_DEVICES",
-           mixed: Mixed | None = None) -> str:
+           mixed: Mixed | None = None, efforts: dict[str, tuple[str, ...]] | None = None) -> str:
     """llama-swap's config. `devices`: model id -> the GPUs (0 = the server's first) it runs on,
     for models that use fewer than all of them (placement.place). `names`: what CUDA calls the
     server's GPUs, in order (their UUIDs on WSL2, where the container can see every GPU); without
     them a model's GPUs are numbered from 0. `visible_env`: what tells llama.cpp which GPUs a model
     uses (GGML_VK_VISIBLE_DEVICES for the Vulkan build on AMD GPUs). `mixed`: the server runs on
-    NVIDIA and AMD GPUs together (every model goes through ORDER_SCRIPT)."""
+    NVIDIA and AMD GPUs together (every model goes through ORDER_SCRIPT). `efforts`: model id -> the
+    thinking levels its chat template lists."""
     server = catalog.llama_server or "/app/llama-server"
     auto_for: dict[str, list[str]] = {}
     for auto in catalog.auto_aliases:
@@ -201,7 +213,9 @@ def render(catalog: Catalog, gpu_count: int, threads: int, devices: dict[str, li
         if m.description:
             entry["description"] = m.description
         if m.role == "chat":                 # read from /v1/models by agent apps that list the server's models
-            entry["metadata"] = agent_limits(m.ctx_size)
+            slot = m.ctx_size // m.parallel    # each request's share of the context
+            entry["metadata"] = agent_limits(slot)
+            entry["capabilities"] = capabilities(m, slot, (efforts or {}).get(m.id, ()))
         aliases = list(m.aliases) + auto_for.get(m.id, [])
         if aliases:
             entry["aliases"] = aliases
