@@ -1,11 +1,11 @@
 # The base image is pinned by digest, so a rebuild gets the same one; Dependabot moves the pin.
-FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS buildinfo
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS buildinfo
 # Records which commit this image is built from (read from .git without needing git), so the
 # dashboard can show it and tell when an update is waiting. Only the result reaches the image.
 COPY . /ctx
 RUN python3 /ctx/gpushepherd/buildinfo.py /ctx /build.json
 
-FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 LABEL org.opencontainers.image.title="GPU Shepherd" \
       org.opencontainers.image.description="Runs self-hosted AI containers and shares the GPUs between them automatically" \
