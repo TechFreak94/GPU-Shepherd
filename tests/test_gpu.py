@@ -26,7 +26,7 @@ def fake_smi(tmp_path, monkeypatch, text: str, code: int) -> None:
 def test_lost_gpus_explained(tmp_path, monkeypatch):
     fake_smi(tmp_path, monkeypatch, "Failed to initialize NVML: Unknown Error", 255)
     gpus, err = gpu_mod.query()
-    assert gpus == [] and "lost access to the GPUs" in err and "docker restart" in err
+    assert gpus == [] and "lost access to the GPUs" in err and "docker restart gpu-shepherd" in err
 
 
 def test_other_failures_explained():

@@ -105,10 +105,12 @@ def explain_failure(output: str, code: int) -> str:
     said = " ".join(output.split())[:300]
     low = said.lower()
     if "unknown error" in low:
-        return ("GPU Shepherd's container lost access to the GPUs (NVML: Unknown Error). That happens "
-                "when the host reloads systemd while containers run. Running apps lost them too: "
-                "restart the containers on the host (docker restart $(docker ps -q)) or reboot. To keep it "
-                "from happening again, run sudo ./update.sh --gpu-links in GPU Shepherd's folder on the host.")
+        return ("GPU Shepherd's own container lost access to the GPUs (NVML: Unknown Error), so it can't "
+                "read them. This usually follows a systemd reload on the host. Apps may still have theirs "
+                "(a loaded model often keeps working); check one with docker exec <app> nvidia-smi. "
+                "Restart GPU Shepherd on the host (docker restart gpu-shepherd), and any app that "
+                "fails the check. To keep it from happening again, run sudo ./update.sh --gpu-links "
+                "in GPU Shepherd's folder on the host.")
     if "version mismatch" in low:
         return ("The NVIDIA driver on the host was updated but the old one is still loaded "
                 "(Driver/library version mismatch). Reboot the machine.")
