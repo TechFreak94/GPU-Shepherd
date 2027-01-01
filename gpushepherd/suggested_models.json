@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated": "2026-12-10T00:00:00Z",
+ "updated": "2027-01-01T17:21:39Z",
  "about": "GPU Shepherd's suggested models. Installs fetch this file from the branch they follow about once a day (suggested_list.py); scripts/model_updates.py proposes newer versions of each model's family ('follow').",
  "models": [
   {
@@ -193,9 +193,9 @@
    "sampling": "--temp 1.0 --top-p 0.95 --top-k 64"
   },
   {
-   "key": "qwen3.6-35b-a3b",
-   "name": "Qwen3.6 35B-A3B",
-   "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+   "key": "qwen4-35b-a3b",
+   "name": "Qwen4 35B-A3B",
+   "repo": "unsloth/Qwen4-35B-A3B-GGUF",
    "blurb": "Fast mixture-of-experts chat and coding with images. Fits two 8 GB GPUs, or one GPU with its experts in RAM.",
    "uses": [
     "chat",
@@ -205,8 +205,12 @@
    "follow": "Qwen{v}-35B-A3B",
    "files": [
     {
-     "path": "Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf",
-     "gb": 16.85
+     "path": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf",
+     "gb": 19.36
+    },
+    {
+     "path": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00002-of-00002.gguf",
+     "gb": 11.52
     }
    ],
    "mmproj": {
@@ -214,7 +218,7 @@
     "gb": 0.9
    },
    "moe": true,
-   "layers": 40,
+   "layers": 41,
    "sampling": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0"
   },
   {
@@ -358,9 +362,9 @@
    "ctx_size": 65536
   },
   {
-   "key": "minimax-m2.7",
-   "name": "MiniMax M2.7 229B-A10B",
-   "repo": "unsloth/MiniMax-M2.7-GGUF",
+   "key": "minimax-m3",
+   "name": "MiniMax M3 229B-A10B",
+   "repo": "unsloth/MiniMax-M3-GGUF",
    "blurb": "One of the strongest open models for agentic coding (OpenCode, Hermes): plans, edits and fixes bugs across a codebase. A 3-bit build whose experts need about 70 GB of free RAM (128 GB machines).",
    "uses": [
     "coder",
@@ -370,20 +374,28 @@
    "follow": "MiniMax-M{v}",
    "files": [
     {
-     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00001-of-00003.gguf",
-     "gb": 0.01
+     "path": "UD-IQ3_XXS/MiniMax-M3-UD-IQ3_XXS-00001-of-00005.gguf",
+     "gb": 0.9
     },
     {
-     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00002-of-00003.gguf",
-     "gb": 49.98
+     "path": "UD-IQ3_XXS/MiniMax-M3-UD-IQ3_XXS-00002-of-00005.gguf",
+     "gb": 49.26
     },
     {
-     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00003-of-00003.gguf",
-     "gb": 30.12
+     "path": "UD-IQ3_XXS/MiniMax-M3-UD-IQ3_XXS-00003-of-00005.gguf",
+     "gb": 49.02
+    },
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M3-UD-IQ3_XXS-00004-of-00005.gguf",
+     "gb": 49.26
+    },
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M3-UD-IQ3_XXS-00005-of-00005.gguf",
+     "gb": 11.86
     }
    ],
    "moe": true,
-   "layers": 62,
+   "layers": 60,
    "sampling": "--temp 1.0 --top-p 0.95 --top-k 40",
    "ctx_size": 65536
   },
@@ -446,5 +458,61 @@
    "extra_args": "--pooling last --ubatch-size 8192"
   }
  ],
- "retired": []
+ "retired": [
+  {
+   "key": "qwen3.6-35b-a3b",
+   "name": "Qwen3.6 35B-A3B",
+   "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+   "blurb": "Fast mixture-of-experts chat and coding with images. Fits two 8 GB GPUs, or one GPU with its experts in RAM.",
+   "uses": [
+    "chat",
+    "coder"
+   ],
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "path": "Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf",
+     "gb": 16.85
+    }
+   ],
+   "mmproj": {
+    "path": "mmproj-F16.gguf",
+    "gb": 0.9
+   },
+   "moe": true,
+   "layers": 40,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0",
+   "replaced_by": "qwen4-35b-a3b"
+  },
+  {
+   "key": "minimax-m2.7",
+   "name": "MiniMax M2.7 229B-A10B",
+   "repo": "unsloth/MiniMax-M2.7-GGUF",
+   "blurb": "One of the strongest open models for agentic coding (OpenCode, Hermes): plans, edits and fixes bugs across a codebase. A 3-bit build whose experts need about 70 GB of free RAM (128 GB machines).",
+   "uses": [
+    "coder",
+    "chat"
+   ],
+   "license": "Modified MIT",
+   "files": [
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00001-of-00003.gguf",
+     "gb": 0.01
+    },
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00002-of-00003.gguf",
+     "gb": 49.98
+    },
+    {
+     "path": "UD-IQ3_XXS/MiniMax-M2.7-UD-IQ3_XXS-00003-of-00003.gguf",
+     "gb": 30.12
+    }
+   ],
+   "moe": true,
+   "layers": 62,
+   "sampling": "--temp 1.0 --top-p 0.95 --top-k 40",
+   "ctx_size": 65536,
+   "replaced_by": "minimax-m3"
+  }
+ ]
 }
